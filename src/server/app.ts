@@ -1,5 +1,5 @@
-// Thin HTTP layer over core/. Agent folders are read-only: the only route that writes is PATCH /api/settings, and it
-// can only write AgentsDotSync's own settings file.
+// Thin HTTP layer over core/. Agent folders are read-only: the only routes that write are the settings routes, and
+// they can only write AgentsDotSync's own settings file.
 
 import { serve } from '@hono/node-server'
 import { serveStatic } from '@hono/node-server/serve-static'
@@ -18,7 +18,9 @@ import { viewFile } from '../core/viewer.js'
 import { allOpeners, listOpeners, openIn, type Runner } from '../core/open-in.js'
 import { configureSecretFiles } from '../core/providers/claude/classify.js'
 import { configureRedaction } from '../core/redact.js'
-import { DEFAULTS, FILE_ONLY, forgetSettings, loadSettings, MACHINE_ONLY, resetSettings, settingsFile, SettingsError, updateSettings, type Settings } from '../core/settings.js'
+import { detectCloudFolders } from '../core/sync/folders.js'
+import { ROOT_NAME } from '../core/sync/folder-storage.js'
+import { DEFAULTS, DETECTED_FOLDER_ONLY, FILE_ONLY, forgetSettings, loadSettings, MACHINE_ONLY, resetSettings, settingsFile, SettingsError, updateSettings, type Settings } from '../core/settings.js'
 
 registerProvider(claudeProvider)
 
@@ -31,6 +33,8 @@ export interface ServerOptions {
   webDir?: string
   /** Runs "Open in…" commands; replaced in tests so nothing is actually opened. */
   runner?: Runner
+  /** Home folder searched for cloud folders (Google Drive, Dropbox…); replaced in tests. */
+  home?: string
 }
 
 // Cookies are shared by every port on a host, so each port gets its own name (two instances can run side by side).
@@ -226,11 +230,21 @@ export function createApp(opts: ServerOptions & { key: string }) {
   app.get('/api/openers', (c) => c.json(listOpeners(settings.openIn)))
 
   // AgentsDotSync's own settings. PATCH takes { section: { key: value } }; file-only settings are refused.
-  const settingsResponse = (s: Settings) => ({ settings: s, defaults: DEFAULTS, file: settingsFile(), fileOnly: FILE_ONLY, machineOnly: MACHINE_ONLY, openers: allOpeners(s.openIn) })
+  const settingsResponse = (s: Settings) => ({
+    settings: s,
+    defaults: DEFAULTS,
+    file: settingsFile(),
+    fileOnly: FILE_ONLY,
+    machineOnly: MACHINE_ONLY,
+    detectedFolderOnly: DETECTED_FOLDER_ONLY,
+    openers: allOpeners(s.openIn),
+  })
+  const cloudFolders = () => detectCloudFolders(opts.home)
   app.get('/api/settings', (c) => c.json(settingsResponse(settings)))
   app.patch('/api/settings', async (c) => {
     try {
-      settings = await updateSettings(await c.req.json().catch(() => null))
+      // cloud.folder may only be set to a detected cloud folder here; any other folder is set in the file
+      settings = await updateSettings(await c.req.json().catch(() => null), { cloudFolders: cloudFolders().map((f) => f.path) })
       return c.json(settingsResponse(settings))
     } catch (e) {
       return c.json({ error: (e as Error).message }, e instanceof SettingsError ? 400 : 500)
@@ -246,6 +260,18 @@ export function createApp(opts: ServerOptions & { key: string }) {
       return c.json({ error: (e as Error).message }, e instanceof SettingsError ? 400 : 500)
     }
   })
+  // Cloud folders found on this machine, the current choice, and whether each already holds AgentsDotSync data.
+  app.get('/api/cloud/folders', (c) => {
+    const hasData = (folder: string) => !!folder && existsSync(path.join(folder, ROOT_NAME, 'meta.json'))
+    const folders = cloudFolders().map((f) => ({ ...f, hasData: hasData(f.path) }))
+    const { mode, folder } = settings.cloud
+    return c.json({
+      folders,
+      current: { mode, folder, detected: folders.some((f) => f.path === folder), hasData: hasData(folder) },
+      rootName: ROOT_NAME,
+    })
+  })
+
   // Re-read the file, e.g. after editing file-only settings by hand.
   app.post('/api/settings/reload', async (c) => {
     forgetSettings()

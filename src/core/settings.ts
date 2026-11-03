@@ -6,8 +6,10 @@
 // be changed by editing the file, never through the API, so a stolen page key can't turn them on.
 
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { configDir } from './index-cache.js'
+import { detectCloudFolders } from './sync/folders.js'
 
 export const SETTINGS_VERSION = 1
 
@@ -74,6 +76,21 @@ export interface Settings {
     mcpServers: string[]
     skills: string[]
   }
+  cloud: {
+    mode: 'none' | 'folder'
+    folder: string // this machine; through the API only a detected cloud folder, any other folder in the file
+    deviceName: string // this machine
+    autoSync: boolean
+    profileMap: Record<string, string> // this machine: cloud profile → local profile
+  }
+  /** When each setting last changed ("section.key" → ISO time), for merging settings between devices. Not editable. */
+  _changed: Record<string, string>
+}
+
+/** This computer's short host name, the default device name. */
+export function defaultDeviceName(): string {
+  const name = os.hostname().split('.')[0].trim().slice(0, 60)
+  return name || 'This computer'
 }
 
 export const DEFAULTS: Settings = {
@@ -97,16 +114,21 @@ export const DEFAULTS: Settings = {
   profiles: { extraFolders: [], hidden: [], names: {} },
   privacy: { secretFilePatterns: [], secretTextPatterns: [], safeEnvNames: [] },
   dismissed: { attention: [], mcpServers: [], skills: [] },
+  cloud: { mode: 'none', folder: '', deviceName: defaultDeviceName(), autoSync: false, profileMap: {} },
+  _changed: {},
 }
 
-type Section = Exclude<keyof Settings, 'version'>
+type Section = Exclude<keyof Settings, 'version' | '_changed'>
 type Path = `${Section}.${string}`
 
 /** Settings that only apply to this machine; everything else follows the user to other devices (Phase 2). */
-export const MACHINE_ONLY: Path[] = ['ui.lastProfile', 'general.openBrowser', 'general.port', 'openIn.order', 'openIn.hidden', 'openIn.custom', 'profiles.extraFolders']
+export const MACHINE_ONLY: Path[] = ['ui.lastProfile', 'general.openBrowser', 'general.port', 'openIn.order', 'openIn.hidden', 'openIn.custom', 'profiles.extraFolders', 'cloud.folder', 'cloud.deviceName', 'cloud.profileMap']
 
 /** Settings that widen access: editable in the file only, never through the API. */
 export const FILE_ONLY: Path[] = ['openIn.custom', 'profiles.extraFolders', 'privacy.safeEnvNames']
+
+/** Through the API these only take one of the detected cloud folders (or '' to clear); any other folder is file only. */
+export const DETECTED_FOLDER_ONLY: Path[] = ['cloud.folder']
 
 // ---------- validation ----------
 
@@ -140,6 +162,14 @@ const customApps = (v: unknown): v is CustomApp[] =>
       a.command.length > 0 &&
       strings(20)(a.args),
   )
+const deviceName = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0 && v.length <= 60 && !/[\u0000-\u001f\u007f]/.test(v)
+const folder = (v: unknown): v is string => typeof v === 'string' && v.length <= 1000 && (v === '' || path.isAbsolute(v)) && !v.includes('\0')
+const profileMap = (v: unknown): v is Record<string, string> =>
+  !!v &&
+  typeof v === 'object' &&
+  !Array.isArray(v) &&
+  Object.keys(v).length <= 50 &&
+  Object.entries(v).every(([k, s]) => k.length > 0 && k.length <= 100 && typeof s === 'string' && s.length > 0 && s.length <= 100)
 const names = (v: unknown): v is Record<string, string> =>
   !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((s) => typeof s === 'string' && s.length <= 60)
 
@@ -163,6 +193,7 @@ const RULES: { [S in Section]: { [K in keyof Settings[S]]: (v: unknown) => boole
   profiles: { extraFolders: strings(20), hidden: strings(50), names },
   privacy: { secretFilePatterns: validRegexes, secretTextPatterns: validRegexes, safeEnvNames: strings(100) },
   dismissed: { attention: strings(500), mcpServers: strings(200), skills: strings(200) },
+  cloud: { mode: oneOf('none', 'folder'), folder, deviceName, autoSync: bool, profileMap },
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -179,6 +210,10 @@ export function sanitize(raw: unknown): Settings {
     for (const key of Object.keys(rules)) merged[key] = key in given && rules[key](given[key]) ? given[key] : structuredClone(defaults[key])
     out[section] = merged
   }
+  const changed = isObject(src._changed) ? src._changed : {}
+  out._changed = Object.fromEntries(
+    Object.entries(changed).filter(([k, v]) => /^[a-zA-Z]+\.[a-zA-Z]+$/.test(k) && typeof v === 'string' && !Number.isNaN(Date.parse(v))),
+  )
   return out as unknown as Settings
 }
 
@@ -209,11 +244,28 @@ export function forgetSettings() {
 
 export class SettingsError extends Error {}
 
+export interface UpdateOptions {
+  /** Folders cloud.folder may be set to (default: the detected cloud folders). */
+  cloudFolders?: string[]
+}
+
+/** Records the change time of every setting whose value differs between `before` and `after`. */
+function stampChanges(before: Settings, after: Settings) {
+  const now = new Date().toISOString()
+  const changed = { ...after._changed }
+  for (const section of Object.keys(RULES) as Section[]) {
+    const a = before[section] as Record<string, unknown>
+    const b = after[section] as Record<string, unknown>
+    for (const key of Object.keys(RULES[section])) if (JSON.stringify(a[key]) !== JSON.stringify(b[key])) changed[`${section}.${key}`] = now
+  }
+  after._changed = changed
+}
+
 /**
  * Applies a partial update ({ section: { key: value } }) from the UI. Unknown sections or keys, invalid values and
  * file-only settings are refused as a whole; nothing is written unless everything in the patch is valid.
  */
-export async function updateSettings(patch: unknown): Promise<Settings> {
+export async function updateSettings(patch: unknown, opts: UpdateOptions = {}): Promise<Settings> {
   if (!isObject(patch)) throw new SettingsError('Expected an object')
   const current = await loadSettings()
   const next = structuredClone(current) as unknown as Record<string, Record<string, unknown>>
@@ -225,10 +277,15 @@ export async function updateSettings(patch: unknown): Promise<Settings> {
       if (!rules[key]) throw new SettingsError(`Unknown setting: ${name}`)
       if (FILE_ONLY.includes(name)) throw new SettingsError(`${name} can only be changed in ${settingsFile()}`)
       if (!rules[key](value)) throw new SettingsError(`Invalid value for ${name}`)
+      if (DETECTED_FOLDER_ONLY.includes(name) && value !== '') {
+        const allowed = opts.cloudFolders ?? detectCloudFolders().map((f) => f.path)
+        if (!allowed.includes(value as string)) throw new SettingsError(`${name}: choose one of the detected cloud folders, or set another folder in ${settingsFile()}`)
+      }
       next[section][key] = value
     }
   }
   const settings = next as unknown as Settings
+  stampChanges(current, settings)
   await writeSettings(settings)
   return settings
 }
@@ -243,6 +300,7 @@ export async function resetSettings(sections: string[]): Promise<Settings> {
     for (const key of Object.keys(defaults)) if (!FILE_ONLY.includes(`${section}.${key}` as Path)) next[section][key] = defaults[key]
   }
   const settings = next as unknown as Settings
+  stampChanges(current, settings)
   await writeSettings(settings)
   return settings
 }

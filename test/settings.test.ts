@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, statSync, writeFileSync, mkdirSync } from 'n
 import os from 'node:os'
 import path from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { DEFAULTS, forgetSettings, loadSettings, sanitize, settingsFile } from '../src/core/settings.js'
+import { DEFAULTS, forgetSettings, loadSettings, MACHINE_ONLY, sanitize, settingsFile } from '../src/core/settings.js'
 import { createApp } from '../src/server/app.js'
 
 process.env.ADS_CACHE_DIR = mkdtempSync(path.join(os.tmpdir(), 'ads-cache-'))
@@ -110,5 +110,80 @@ describe('settings change behavior', () => {
     calls.length = 0
     expect((await req('/api/claude/default/open', 'POST', { app: 'finder', scope: 'root' })).status).toBe(400)
     expect(calls).toHaveLength(0)
+  })
+})
+
+describe('cloud settings', () => {
+  const fakeHome = () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'ads-home-'))
+    const drive = path.join(home, 'Library/CloudStorage/GoogleDrive-me@example.com/My Drive')
+    mkdirSync(drive, { recursive: true })
+    const other = mkdtempSync(path.join(os.tmpdir(), 'ads-other-'))
+    return { home, drive, other }
+  }
+
+  it('defaults to no cloud, with this computer as the device name', async () => {
+    const s = await loadSettings()
+    expect(s.cloud).toMatchObject({ mode: 'none', folder: '', autoSync: false, profileMap: {} })
+    expect(s.cloud.deviceName.length).toBeGreaterThan(0)
+    expect(MACHINE_ONLY).toEqual(expect.arrayContaining(['cloud.folder', 'cloud.deviceName', 'cloud.profileMap']))
+    expect(MACHINE_ONLY).not.toContain('cloud.autoSync')
+  })
+
+  it('sets cloud.folder through the API only to a detected folder', async () => {
+    const { home, drive, other } = fakeHome()
+    const cloudApp = createApp({ port: PORT, key: 'k', profileDirs: [ROOT], home })
+    const patch = (body: unknown) => cloudApp.request('/api/settings', { method: 'PATCH', headers, body: JSON.stringify(body) })
+    expect((await patch({ cloud: { mode: 'folder', folder: other } })).status).toBe(400)
+    expect((await patch({ cloud: { folder: '/etc' } })).status).toBe(400)
+    expect((await patch({ cloud: { folder: 'relative' } })).status).toBe(400)
+    expect(() => statSync(settingsFile())).toThrow()
+    const res = await patch({ cloud: { mode: 'folder', folder: drive, deviceName: 'Work Mac' } })
+    expect(res.status).toBe(200)
+    expect((await res.json()).settings.cloud).toMatchObject({ mode: 'folder', folder: drive, deviceName: 'Work Mac' })
+    expect((await patch({ cloud: { folder: '' } })).status).toBe(200)
+  })
+
+  it('keeps any folder set in the file', async () => {
+    const { other } = fakeHome()
+    mkdirSync(path.dirname(settingsFile()), { recursive: true })
+    writeFileSync(settingsFile(), JSON.stringify({ cloud: { mode: 'folder', folder: other } }))
+    forgetSettings()
+    expect((await loadSettings()).cloud).toMatchObject({ mode: 'folder', folder: other })
+    expect(sanitize({ cloud: { folder: 'not/absolute', deviceName: '', profileMap: { a: 1 } } }).cloud).toMatchObject({ folder: '', profileMap: {} })
+  })
+
+  it('records when each setting changed, and _changed is not editable', async () => {
+    const t0 = Date.now()
+    await req('/api/settings', 'PATCH', { ui: { theme: 'dark' }, cost: { show: true } })
+    const saved = JSON.parse(readFileSync(settingsFile(), 'utf8'))
+    expect(Object.keys(saved._changed)).toEqual(['ui.theme']) // cost.show didn't change
+    expect(Date.parse(saved._changed['ui.theme'])).toBeGreaterThanOrEqual(t0 - 1000)
+    expect((await req('/api/settings', 'PATCH', { _changed: { 'ui.theme': '2000-01-01T00:00:00Z' } })).status).toBe(400)
+    await req('/api/settings/reset', 'POST', { sections: ['ui'] })
+    const after = JSON.parse(readFileSync(settingsFile(), 'utf8'))
+    expect(after.ui.theme).toBe('system')
+    expect(after._changed['ui.theme']).toBeDefined()
+  })
+
+  it('drops invalid change times from the file', () => {
+    const s = sanitize({ _changed: { 'ui.theme': '2026-01-01T00:00:00Z', 'ui.x': 'nope', '../x': '2026-01-01T00:00:00Z' } })
+    expect(s._changed).toEqual({ 'ui.theme': '2026-01-01T00:00:00Z' })
+  })
+
+  it('lists detected cloud folders with the current choice', async () => {
+    const { home, drive } = fakeHome()
+    mkdirSync(path.join(drive, 'AgentsDotSync'))
+    writeFileSync(path.join(drive, 'AgentsDotSync/meta.json'), '{}')
+    const cloudApp = createApp({ port: PORT, key: 'k', profileDirs: [ROOT], home })
+    await cloudApp.request('/api/settings', { method: 'PATCH', headers, body: JSON.stringify({ cloud: { mode: 'folder', folder: drive } }) })
+    const res = await cloudApp.request('/api/cloud/folders', { headers })
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body.folders).toEqual([{ id: 'google-drive-me-example-com', kind: 'google-drive', label: 'Google Drive (me@example.com)', path: drive, account: 'me@example.com', hasData: true }])
+    expect(body.current).toEqual({ mode: 'folder', folder: drive, detected: true, hasData: true })
+    // same key and Host checks as every other route
+    expect((await cloudApp.request('/api/cloud/folders', { headers: { host: headers.host } })).status).toBe(401)
+    expect((await cloudApp.request('/api/cloud/folders', { headers: { ...headers, host: 'evil.com' } })).status).toBe(403)
   })
 })
