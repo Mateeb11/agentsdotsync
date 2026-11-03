@@ -81,9 +81,29 @@ function statusPrompt(root: string) {
 3. This endpoint is not an official API and may change: first look at its real response and map the fields to the lines above.`
 }
 
-function Limits({ limits }: { limits: UsageView['limits'] }) {
+/**
+ * Plan limit meters. `compact` (Overview) links to the Usage page for setup instead of showing the whole prompt,
+ * and links its title there.
+ */
+export function Limits({ limits, compact = false }: { limits: UsageView['limits']; compact?: boolean }) {
   const { profile } = useProfile()
   const [copied, setCopied] = useState(false)
+  if (!limits && compact) {
+    return (
+      <Card>
+        <CardContent className="flex flex-wrap items-center gap-3">
+          <Gauge className="size-4 text-primary" />
+          <span className="text-sm">
+            <span className="font-medium">Plan limits</span>
+            <span className="text-muted-foreground"> · Not set up for this profile. Your status line can save your 5-hour and weekly usage for AgentsDotSync to show.</span>
+          </span>
+          <Button size="sm" variant="outline" className="ml-auto" render={<Link to="/usage" />}>
+            Set it up
+          </Button>
+        </CardContent>
+      </Card>
+    )
+  }
   if (!limits) {
     const prompt = statusPrompt(profile?.root ?? '~/.claude')
     const copy = async () => {
@@ -123,7 +143,14 @@ function Limits({ limits }: { limits: UsageView['limits'] }) {
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-base">
-          <Gauge className="size-4 text-primary" /> Plan limits
+          <Gauge className="size-4 text-primary" />
+          {compact ? (
+            <Link to="/usage" className="hover:text-primary">
+              Plan limits
+            </Link>
+          ) : (
+            'Plan limits'
+          )}
         </CardTitle>
         <CardDescription>
           From your status line, updated {timeAgo(limits.fetchedAt)}.

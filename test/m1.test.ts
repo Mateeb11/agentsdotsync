@@ -13,7 +13,7 @@ const KEY = 'test-key'
 const FAKE_SECRETS = ['FAKE_USER_ID_123', 'FAKE_SECRET_ENV_VALUE', 'ghp_FAKEFAKE', 'sk-ant-FAKE', 'FAKE_SESSION_KEY_MATERIAL', 'test@example.com']
 
 const app = createApp({ port: PORT, key: KEY, profileDirs: [ROOT] })
-const headers = { host: `127.0.0.1:${PORT}`, cookie: `ads_key=${KEY}` }
+const headers = { host: `127.0.0.1:${PORT}`, cookie: `ads_key_${PORT}=${KEY}` }
 const get = (url: string, h: Record<string, string> = headers) => app.request(url, { headers: h })
 
 function snapshot(dir: string): Record<string, string> {
@@ -76,7 +76,7 @@ describe('server security', () => {
   it('trades the link key for a cookie', async () => {
     const res = await app.request(`/api/session?key=${KEY}`, { method: 'POST', headers: { host: headers.host } })
     expect(res.status).toBe(200)
-    expect(res.headers.get('set-cookie')).toContain('ads_key=')
+    expect(res.headers.get('set-cookie')).toContain(`ads_key_${PORT}=`)
   })
   it('refuses paths outside the profile', async () => {
     expect((await get('/api/claude/default/file?path=../../../package.json')).status).toBe(400)

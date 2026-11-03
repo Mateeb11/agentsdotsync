@@ -9,7 +9,7 @@ process.env.ADS_CACHE_DIR = mkdtempSync(path.join(os.tmpdir(), 'ads-cache-'))
 const ROOT = path.join(import.meta.dirname, 'fixtures/fake-home/.claude')
 const PORT = 4994
 const app = createApp({ port: PORT, key: 'k', profileDirs: [ROOT] })
-const get = async (url: string) => (await app.request(url, { headers: { host: `127.0.0.1:${PORT}`, cookie: 'ads_key=k' } })).text()
+const get = async (url: string) => (await app.request(url, { headers: { host: `127.0.0.1:${PORT}`, cookie: `ads_key_${PORT}=k` } })).text()
 
 describe('usage', () => {
   it('reads plan limits from the status line cache, known keys only', async () => {
@@ -40,7 +40,7 @@ it('copes with a messy cache file from another script', async () => {
     '# comment\nfive_pct="33"\nfive_reset=1793711329000\nseven_pct = 70\nscoped_name=Sonnet <b>bold</b>\nscoped_pct=abc\naccess_token=sk-ant-SHOULDNEVERSHOWUP123456\n',
   )
   const messy = createApp({ port: PORT, key: 'k', profileDirs: [dir] })
-  const text = await (await messy.request('/api/claude/claude-messy/usage', { headers: { host: `127.0.0.1:${PORT}`, cookie: 'ads_key=k' } })).text()
+  const text = await (await messy.request('/api/claude/claude-messy/usage', { headers: { host: `127.0.0.1:${PORT}`, cookie: `ads_key_${PORT}=k` } })).text()
   expect(text).not.toContain('SHOULDNEVER')
   expect(JSON.parse(text).limits.windows).toEqual([
     { id: 'five', label: '5-hour window', pct: 33, resetsAt: 1793711329000 },

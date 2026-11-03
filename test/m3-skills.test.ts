@@ -10,7 +10,7 @@ process.env.ADS_CACHE_DIR = mkdtempSync(path.join(os.tmpdir(), 'ads-cache-'))
 const ROOT = path.join(import.meta.dirname, 'fixtures/fake-home/.claude')
 const PORT = 4997
 const app = createApp({ port: PORT, key: 'k', profileDirs: [ROOT] })
-const json = async (url: string) => (await app.request(url, { headers: { host: `127.0.0.1:${PORT}`, cookie: 'ads_key=k' } })).json()
+const json = async (url: string) => (await app.request(url, { headers: { host: `127.0.0.1:${PORT}`, cookie: `ads_key_${PORT}=k` } })).json()
 
 describe('front matter', () => {
   it('reads simple and folded values and strips them from the body', () => {
@@ -64,7 +64,7 @@ describe('plans', () => {
     const memory = plans.find((p: { name: string }) => p.name === 'demo-plan.md')
     expect((await json(`/api/claude/default/plans/${memory.id}`)).kind).toBe('markdown')
     const gone = plans.find((p: { name: string }) => p.name === 'PROD_PLAN.md')
-    const req = (id: string) => app.request(`/api/claude/default/plans/${id}`, { headers: { host: `127.0.0.1:${PORT}`, cookie: 'ads_key=k' } })
+    const req = (id: string) => app.request(`/api/claude/default/plans/${id}`, { headers: { host: `127.0.0.1:${PORT}`, cookie: `ads_key_${PORT}=k` } })
     expect((await req(gone.id)).status).toBe(404)
     expect((await req('not-a-real-id')).status).toBe(404)
   })

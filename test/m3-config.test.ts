@@ -9,7 +9,7 @@ process.env.ADS_CACHE_DIR = mkdtempSync(path.join(os.tmpdir(), 'ads-cache-'))
 const ROOT = path.join(import.meta.dirname, 'fixtures/fake-home/.claude')
 const PORT = 4996
 const app = createApp({ port: PORT, key: 'k', profileDirs: [ROOT] })
-const get = async (url: string) => (await app.request(url, { headers: { host: `127.0.0.1:${PORT}`, cookie: 'ads_key=k' } })).text()
+const get = async (url: string) => (await app.request(url, { headers: { host: `127.0.0.1:${PORT}`, cookie: `ads_key_${PORT}=k` } })).text()
 const json = async (url: string) => JSON.parse(await get(url))
 const FAKE_SECRETS = ['FAKE_USER_ID_123', 'FAKE_SECRET_ENV_VALUE', 'ghp_FAKEFAKE', 'sk-ant-FAKE', 'test@example.com', 'FAKE-UUID', 'accountUuid']
 

@@ -12,7 +12,7 @@ const ROOT = path.join(import.meta.dirname, 'fixtures/fake-home/.claude')
 const PORT = 4998
 const app = createApp({ port: PORT, key: 'k', profileDirs: [ROOT] })
 const get = async (url: string) => {
-  const res = await app.request(url, { headers: { host: `127.0.0.1:${PORT}`, cookie: 'ads_key=k' } })
+  const res = await app.request(url, { headers: { host: `127.0.0.1:${PORT}`, cookie: `ads_key_${PORT}=k` } })
   return { status: res.status, text: await res.text() }
 }
 const json = async (url: string) => JSON.parse((await get(url)).text)

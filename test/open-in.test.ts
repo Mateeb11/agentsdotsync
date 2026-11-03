@@ -10,7 +10,7 @@ const ROOT = path.join(import.meta.dirname, 'fixtures/fake-home/.claude')
 const PORT = 4995
 const calls: [string, string[]][] = []
 const app = createApp({ port: PORT, key: 'k', profileDirs: [ROOT], runner: async (cmd, args) => void calls.push([cmd, args]) })
-const headers = { host: `127.0.0.1:${PORT}`, cookie: 'ads_key=k', 'content-type': 'application/json' }
+const headers = { host: `127.0.0.1:${PORT}`, cookie: `ads_key_${PORT}=k`, 'content-type': 'application/json' }
 const open = (body: object) => app.request('/api/claude/default/open', { method: 'POST', headers, body: JSON.stringify(body) })
 
 describe('open in', () => {

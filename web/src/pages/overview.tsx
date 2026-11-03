@@ -11,6 +11,7 @@ import { formatBytes, timeAgo } from '@/lib/format'
 import { useLive } from '@/lib/live'
 import { useProfile } from '@/lib/profile-context'
 import { sessionPath, useSessions } from '@/pages/sessions'
+import { Limits } from '@/pages/usage'
 
 const DAY = 24 * 60 * 60 * 1000
 const DEFAULT_CLEANUP_DAYS = 30
@@ -36,6 +37,7 @@ export function OverviewPage() {
   const plans = useQuery({ queryKey: ['plans', provider, id], queryFn: () => api.plans(provider, id), enabled })
   const config = useQuery({ queryKey: ['config', provider, id], queryFn: () => api.config(provider, id), enabled })
   const appState = useQuery({ queryKey: ['appstate', provider, id], queryFn: () => api.appState(provider, id), enabled })
+  const usage = useQuery({ queryKey: ['usage', provider, id], queryFn: () => api.usage(provider, id), enabled, refetchInterval: 60_000 })
 
   const groups = (sessions.data ?? []).filter((g) => g.sessions.length)
   const allSessions = groups.flatMap((g) => g.sessions).sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0))
@@ -93,6 +95,7 @@ export function OverviewPage() {
   const loading = sessions.isLoading || tree.isLoading
   return (
     <div className="mx-auto max-w-6xl space-y-6">
+      {usage.isLoading ? <Skeleton className="h-36 w-full" /> : usage.data && <Limits limits={usage.data.limits} compact />}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         <Stat to="/sessions" icon={<MessagesSquare />} label="Sessions" value={allSessions.length} note={`in ${groups.length} projects`} loading={sessions.isLoading} />
         <Stat to="/sessions" icon={<MonitorDot />} label="Open now" value={open.length} note={`${working} working`} />

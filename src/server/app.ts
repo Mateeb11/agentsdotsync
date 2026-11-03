@@ -29,7 +29,8 @@ export interface ServerOptions {
   runner?: Runner
 }
 
-const COOKIE = 'ads_key'
+// Cookies are shared by every port on a host, so each port gets its own name (two instances can run side by side).
+const cookieName = (port: number) => `ads_key_${port}`
 const COOKIE_MAX_AGE = 30 * 24 * 60 * 60 // remembered across browser restarts
 const APP_STATE_REL = '.claude.json'
 
@@ -53,12 +54,12 @@ export function createApp(opts: ServerOptions & { key: string }) {
   // The CLI opens the UI with ?key=…; the UI trades it for a cookie here.
   app.post('/api/session', (c) => {
     if (!sameKey(c.req.query('key'), opts.key)) return c.json({ error: 'Invalid key' }, 401)
-    setCookie(c, COOKIE, opts.key, { httpOnly: true, sameSite: 'Strict', path: '/', maxAge: COOKIE_MAX_AGE })
+    setCookie(c, cookieName(opts.port), opts.key, { httpOnly: true, sameSite: 'Strict', path: '/', maxAge: COOKIE_MAX_AGE })
     return c.json({ ok: true })
   })
 
   app.use('/api/*', async (c, next) => {
-    if (!sameKey(getCookie(c, COOKIE), opts.key)) return c.json({ error: 'Open AgentsDotSync from the link printed in your terminal.' }, 401)
+    if (!sameKey(getCookie(c, cookieName(opts.port)), opts.key)) return c.json({ error: 'Open AgentsDotSync from the link printed in your terminal.' }, 401)
     await next()
   })
 
