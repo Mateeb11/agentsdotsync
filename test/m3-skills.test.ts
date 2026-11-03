@@ -49,8 +49,23 @@ describe('skills', () => {
 })
 
 describe('plans', () => {
-  it('lists plans with their title', async () => {
+  it('finds plan-mode, memory and project plans (from sub-agent writes)', async () => {
     const plans = await json('/api/claude/default/plans')
-    expect(plans).toEqual([expect.objectContaining({ name: 'quiet-fox', title: 'Plan', relPath: 'plans/quiet-fox.md', sessions: [] })])
+    const by = Object.fromEntries(plans.map((p: { name: string }) => [p.name, p]))
+    expect(by['quiet-fox.md']).toMatchObject({ kind: 'plan-mode', title: 'Plan', relPath: 'plans/quiet-fox.md', exists: true })
+    expect(by['demo-plan.md']).toMatchObject({ kind: 'memory', title: 'The two-step plan for the demo', project: '/Users/test/Code/demo', exists: true })
+    expect(by['PROD_PLAN.md']).toMatchObject({ kind: 'project', path: '/Users/test/Code/demo/PROD_PLAN.md', exists: false })
+    expect(by['PROD_PLAN.md'].sessions).toEqual([expect.objectContaining({ id: '11111111-1111-1111-1111-111111111111', available: true })])
+    expect(by['MEMORY.md']).toBeUndefined()
+  })
+
+  it('serves content only for listed plans that exist', async () => {
+    const plans = await json('/api/claude/default/plans')
+    const memory = plans.find((p: { name: string }) => p.name === 'demo-plan.md')
+    expect((await json(`/api/claude/default/plans/${memory.id}`)).kind).toBe('markdown')
+    const gone = plans.find((p: { name: string }) => p.name === 'PROD_PLAN.md')
+    const req = (id: string) => app.request(`/api/claude/default/plans/${id}`, { headers: { host: `127.0.0.1:${PORT}`, cookie: 'ads_key=k' } })
+    expect((await req(gone.id)).status).toBe(404)
+    expect((await req('not-a-real-id')).status).toBe(404)
   })
 })

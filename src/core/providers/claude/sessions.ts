@@ -11,12 +11,16 @@ import type { ProjectGroup, Profile, SearchHit, SessionDetail, SessionItem, Sess
 import { redactText } from '../../redact.js'
 import { encodeProjectPath, guessProjectPath } from './pathcodec.js'
 
-const CACHE_VERSION = 2
+const CACHE_VERSION = 4
 const SEARCH_PROMPTS = 40 // prompts kept per session for search
 const SEARCH_PROMPT_CHARS = 300
 const TOOL_INPUT_CHARS = 2000
 const TOOL_RESULT_CHARS = 4000
 const SESSION_FILE = /^[0-9a-f-]{36}\.jsonl$/i
+// Plan documents Claude writes into projects: the name ends in "plan" as a word (PLAN.md, PROD_PLAN.md,
+// ai-riyadh-phase-plan.md). explanation.md and MOBILY-PLANS-JOURNEY-API.md do not match.
+export const PLAN_FILE = /(^|\/|[^a-z/])plans?\.md$/i
+const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit'])
 
 // ---------- record helpers ----------
 
@@ -91,7 +95,34 @@ interface CacheEntry {
   mtimeMs: number
   summary: SessionSummary
   search: string // lower-cased title + prompts
-  plans: string[] // plan files this session wrote (plan mode), as absolute paths
+  plans: string[] // plan files this session (or its sub-agents) wrote: plan mode, plus *PLAN.md files written or edited
+  subagentsStamp: number // newest change in the session's sub-agent transcripts, to notice when they change
+}
+
+/** Sub-agent transcripts of a session: projects/<dir>/<sessionId>/subagents/*.jsonl */
+async function subagentFiles(sessionFile: string): Promise<{ files: string[]; stamp: number }> {
+  const dir = path.join(sessionFile.replace(/\.jsonl$/, ''), 'subagents')
+  const files = (await readdir(dir).catch(() => [] as string[])).filter((f) => f.endsWith('.jsonl')).map((f) => path.join(dir, f))
+  let stamp = 0
+  for (const f of files) stamp = Math.max(stamp, (await stat(f).catch(() => null))?.mtimeMs ?? 0)
+  return { files, stamp }
+}
+
+/** Plan files written or edited in one transcript (used for sub-agents, which do much of the writing). */
+async function planWrites(file: string, into: Set<string>) {
+  const rl = readline.createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity })
+  for await (const line of rl) {
+    if (!line.includes('"file_path"') || !/plans?\.md"/i.test(line)) continue // cheap filter before parsing
+    try {
+      const r = JSON.parse(line) as Rec
+      for (const b of blocks(message(r)?.content)) {
+        const fp = (b.input as { file_path?: unknown } | undefined)?.file_path
+        if (b.type === 'tool_use' && WRITE_TOOLS.has(b.name ?? '') && typeof fp === 'string' && PLAN_FILE.test(fp)) into.add(fp)
+      }
+    } catch {
+      // damaged line
+    }
+  }
 }
 
 async function summarize(file: string, projectDir: string, size: number, mtimeMs: number): Promise<CacheEntry> {
@@ -134,8 +165,10 @@ async function summarize(file: string, projectDir: string, size: number, mtimeMs
       case 'assistant': {
         const msg = message(r)
         for (const b of blocks(msg?.content)) {
-          const planFile = (b.input as { planFilePath?: unknown } | undefined)?.planFilePath
-          if (b.type === 'tool_use' && typeof planFile === 'string') plans.add(planFile)
+          if (b.type !== 'tool_use') continue
+          const input = (b.input ?? {}) as { planFilePath?: unknown; file_path?: unknown }
+          if (typeof input.planFilePath === 'string') plans.add(input.planFilePath)
+          if (WRITE_TOOLS.has(b.name ?? '') && typeof input.file_path === 'string' && PLAN_FILE.test(input.file_path)) plans.add(input.file_path)
         }
         if (msg?.model && msg.model !== '<synthetic>') model = msg.model
         if (msg?.id) replyIds.add(msg.id)
@@ -170,7 +203,9 @@ async function summarize(file: string, projectDir: string, size: number, mtimeMs
     size,
     mtimeMs,
   }
-  return { size, mtimeMs, summary, search: redactText([title, ...searchParts].join('\n')).toLowerCase(), plans: [...plans] }
+  const sub = await subagentFiles(file)
+  for (const f of sub.files) await planWrites(f, plans)
+  return { size, mtimeMs, summary, search: redactText([title, ...searchParts].join('\n')).toLowerCase(), plans: [...plans], subagentsStamp: sub.stamp }
 }
 
 // One index per profile, kept in memory and on disk. Concurrent callers share the same build.
@@ -211,7 +246,7 @@ async function buildIndex(profile: Profile): Promise<Record<string, CacheEntry>>
       const st = await stat(full).catch(() => null)
       if (!st) return
       const old = s.entries[rel]
-      if (old && old.size === st.size && old.mtimeMs === st.mtimeMs) {
+      if (old && old.size === st.size && old.mtimeMs === st.mtimeMs && old.subagentsStamp === (await subagentFiles(full)).stamp) {
         next[rel] = old
         return
       }

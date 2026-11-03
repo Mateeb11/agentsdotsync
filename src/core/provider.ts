@@ -80,13 +80,28 @@ export interface Skill {
   mtimeMs: number
 }
 
+export type PlanKind = 'plan-mode' | 'memory' | 'project'
+
+export interface PlanSession {
+  id: string
+  projectDir: string
+  title: string
+  cwd: string | null
+  available: boolean // false once Claude's cleanup removed the conversation (remembered by AgentsDotSync)
+}
+
 export interface Plan {
-  name: string // file name without .md
-  title: string // first heading, or the name
-  relPath: string // e.g. "plans/robust-pondering-wilkes.md"
+  id: string // stable id derived from the path; content is only served for listed ids
+  kind: PlanKind // plan mode (~/.claude/plans), a memory file, or a file Claude wrote into a project folder
+  name: string // file name
+  title: string // first heading, or the file name
+  path: string // absolute path
+  relPath: string | null // path inside the profile folder, when it is there
+  project: string | null // the project it belongs to
+  exists: boolean
   size: number
   mtimeMs: number
-  sessions: SessionSummary[] // conversations that wrote this plan (empty once they are cleaned up)
+  sessions: PlanSession[] // conversations that wrote or edited it
 }
 
 export type SettingsSource = 'user' | 'local'
@@ -157,6 +172,7 @@ export interface Provider {
   liveSessions(profile: Profile): Promise<LiveSession[]>
   listSkills(profile: Profile): Promise<Skill[]>
   listPlans(profile: Profile): Promise<Plan[]>
+  readPlan(profile: Profile, id: string): Promise<{ plan: Plan; path: string } | null>
   readConfig(profile: Profile): Promise<ConfigView>
   readAppState(profile: Profile): Promise<AppStateView>
   readHistory(profile: Profile, opts: { q?: string; project?: string; offset?: number; limit?: number }): Promise<HistoryPage>

@@ -39,7 +39,7 @@ describe('history and memory', () => {
     expect(h.total).toBe(1)
     expect(h.prompts[0]).toMatchObject({ text: 'hello', project: '/Users/test/Code/demo' })
     const m = await json('/api/claude/default/memory')
-    expect(m).toEqual([expect.objectContaining({ path: '/Users/test/Code/demo', files: [expect.objectContaining({ name: 'MEMORY.md' })] })])
+    expect(m).toEqual([expect.objectContaining({ path: '/Users/test/Code/demo', files: [expect.objectContaining({ name: 'MEMORY.md' }), expect.objectContaining({ name: 'demo-plan.md' })] })])
   })
 })
 

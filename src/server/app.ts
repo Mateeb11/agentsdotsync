@@ -146,6 +146,15 @@ export function createApp(opts: ServerOptions & { key: string }) {
     return c.json(await r.provider.listPlans(r.profile))
   })
 
+  // Plan files can live in project folders; only files on the plans list can be read here.
+  app.get('/api/:provider/:profile/plans/:id', async (c) => {
+    const r = await resolve(c.req.param('provider'), c.req.param('profile'))
+    if (!r) return c.json({ error: 'Unknown profile' }, 404)
+    const found = await r.provider.readPlan(r.profile, c.req.param('id'))
+    if (!found) return c.json({ error: 'Plan not found' }, 404)
+    return c.json({ ...(await viewFile(found.path, false)), category: 'sessions' })
+  })
+
   app.get('/api/:provider/:profile/config', async (c) => {
     const r = await resolve(c.req.param('provider'), c.req.param('profile'))
     if (!r) return c.json({ error: 'Unknown profile' }, 404)

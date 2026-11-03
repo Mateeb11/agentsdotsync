@@ -105,13 +105,28 @@ export interface Skill {
   mtimeMs: number
 }
 
+export type PlanKind = 'plan-mode' | 'memory' | 'project'
+
+export interface PlanSession {
+  id: string
+  projectDir: string
+  title: string
+  cwd: string | null
+  available: boolean
+}
+
 export interface Plan {
+  id: string
+  kind: PlanKind
   name: string
   title: string
-  relPath: string
+  path: string
+  relPath: string | null
+  project: string | null
+  exists: boolean
   size: number
   mtimeMs: number
-  sessions: SessionSummary[]
+  sessions: PlanSession[]
 }
 
 export type SettingsSource = 'user' | 'local'
@@ -207,6 +222,7 @@ export const api = {
   live: (provider: string, profile: string) => get<LiveSession[]>(`/api/${provider}/${profile}/live`),
   skills: (provider: string, profile: string) => get<Skill[]>(`/api/${provider}/${profile}/skills`),
   plans: (provider: string, profile: string) => get<Plan[]>(`/api/${provider}/${profile}/plans`),
+  plan: (provider: string, profile: string, id: string) => get<FileView>(`/api/${provider}/${profile}/plans/${q(id)}`),
   config: (provider: string, profile: string) => get<ConfigView>(`/api/${provider}/${profile}/config`),
   appState: (provider: string, profile: string) => get<AppStateView>(`/api/${provider}/${profile}/appstate`),
   history: (provider: string, profile: string, o: { q?: string; project?: string; offset?: number; limit?: number }) =>
