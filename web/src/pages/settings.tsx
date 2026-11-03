@@ -1,7 +1,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUp, Cloud, CloudOff, HardDrive, Laptop, Lock, Package, RefreshCw, RotateCcw, Triangle, type LucideIcon } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { useLocation } from 'react-router-dom'
 import { toast } from 'sonner'
+import { CloudKeys, useCloudStatus } from '@/components/cloud-keys'
 import { OpenInMenu } from '@/components/open-in-menu'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -19,6 +21,11 @@ type Patch = Partial<{ [S in SettingsSection]: Partial<Settings[S]> }>
 export function SettingsPage() {
   const { data, update } = useSettings()
   const qc = useQueryClient()
+  const { hash } = useLocation()
+  const loaded = !!data
+  useEffect(() => {
+    if (loaded && hash) document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' })
+  }, [loaded, hash])
   if (!data) return null
   const s = data.settings
   const machine = (key: string) => data.machineOnly.includes(key)
@@ -180,9 +187,9 @@ export function SettingsPage() {
 
 // ---------- pieces ----------
 
-function Section({ title, children, onReset, resetLabel = 'Reset' }: { title: string; children: ReactNode; onReset: () => void; resetLabel?: string }) {
+function Section({ id, title, children, onReset, resetLabel = 'Reset' }: { id?: string; title: string; children: ReactNode; onReset: () => void; resetLabel?: string }) {
   return (
-    <Card>
+    <Card id={id} className="scroll-mt-16">
       <CardHeader className="flex flex-row items-center">
         <CardTitle className="text-base">{title}</CardTitle>
         <Button size="sm" variant="ghost" className="ml-auto gap-1.5 text-muted-foreground" onClick={onReset}>
@@ -224,7 +231,7 @@ function Scope({ machine }: { machine: boolean }) {
         {machine ? <Laptop className="size-3" /> : <Cloud className="size-3" />}
         {machine ? 'this machine' : 'follows you'}
       </TooltipTrigger>
-      <TooltipContent>{machine ? 'Stays on this computer, even when sync is on.' : 'Will sync to your other devices once cloud sync (Phase 2) is on.'}</TooltipContent>
+      <TooltipContent>{machine ? 'Stays on this computer, even when sync is on.' : 'Syncs to your other devices when cloud sync is on.'}</TooltipContent>
     </Tooltip>
   )
 }
@@ -402,6 +409,7 @@ function CloudSection({ onReset }: { onReset: () => void }) {
   const qc = useQueryClient()
   const { data: cloud } = useQuery({ queryKey: ['cloud-folders', data?.settings.cloud.folder, data?.settings.cloud.mode], queryFn: api.cloudFolders })
   const [picked, setPicked] = useState<string | null>(null)
+  const { data: status } = useCloudStatus()
   if (!data) return null
   const s = data.settings.cloud
   const active = s.mode === 'folder' && s.folder ? s.folder : null
@@ -410,10 +418,14 @@ function CloudSection({ onReset }: { onReset: () => void }) {
   const use = (folder: string) => {
     update({ cloud: { mode: 'folder', folder } })
     setPicked(null)
-    setTimeout(() => qc.invalidateQueries({ queryKey: ['cloud-folders'] }), 600)
+    setTimeout(() => {
+      qc.invalidateQueries({ queryKey: ['cloud-folders'] })
+      qc.invalidateQueries({ queryKey: ['cloud-status'] })
+    }, 600)
   }
+  const setUp = !!status?.status?.setUp
   return (
-    <Section title="Cloud" onReset={onReset}>
+    <Section id="cloud" title="Cloud" onReset={onReset}>
       <div className="space-y-3 py-3 first:pt-0">
         <div className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
           Cloud folder <Scope machine />
@@ -465,8 +477,15 @@ function CloudSection({ onReset }: { onReset: () => void }) {
           <Button size="sm" disabled={!selected || selected === active} onClick={() => selected && use(selected)}>
             Use this folder
           </Button>
-          {active && (
-            <Button size="sm" variant="outline" onClick={() => update({ cloud: { mode: 'none' } })}>
+          {active && !setUp && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                update({ cloud: { mode: 'none' } })
+                setTimeout(() => qc.invalidateQueries({ queryKey: ['cloud-status'] }), 600)
+              }}
+            >
               Stop using it
             </Button>
           )}
@@ -475,6 +494,7 @@ function CloudSection({ onReset }: { onReset: () => void }) {
           </span>
         </div>
       </div>
+      {active && <CloudKeys root={root} />}
       <Row label="Device name" hint="How this computer is shown on your other devices." machine fileOnly={false}>
         <DeviceName value={s.deviceName} onChange={(v) => update({ cloud: { deviceName: v } })} />
       </Row>

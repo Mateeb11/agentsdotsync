@@ -362,6 +362,117 @@ export interface CloudFolders {
   rootName: string
 }
 
+// ---------- cloud sync ----------
+
+export interface DeviceInfo {
+  id: string
+  name: string
+}
+
+export interface CloudStatus {
+  folder: string
+  setUp: boolean
+  encrypted: boolean | null
+  unlocked: boolean
+  migrating: { to: string; by: string; startedAt: string } | null
+  device: DeviceInfo
+  createdAt: string | null
+  lastSync: Record<string, string>
+  conflictedCopies: string[]
+  error: string | null
+}
+
+export interface CloudStatusResponse {
+  mode: 'none' | 'folder'
+  folder: string
+  deviceName: string
+  detected: string[]
+  status: CloudStatus | null
+  minPassphrase: number
+}
+
+export interface RecoveryKeyResponse {
+  recoveryWords: string[]
+  confirmIndexes: number[]
+}
+
+export interface SyncChange {
+  profile: string
+  name: string
+  size: number
+  from?: DeviceInfo
+  kind?: 'history' | 'appstate' | 'fork' | 'fast-forward' | 'restore'
+  forkName?: string
+}
+
+export interface ConflictOption {
+  source: string
+  deviceName: string
+  sha256: string
+  size: number
+  mtimeMs: number
+  /** Text content, when the preview carries it (not yet). */
+  text?: string
+}
+
+export interface SyncConflict {
+  id: string
+  profile: string
+  name: string
+  options: ConflictOption[]
+  selected: string
+}
+
+export type SkipReason = 'in-use' | 'not-ended' | 'not-arrived' | 'changed-since-preview' | 'unsafe-name' | 'unresolved'
+
+export interface SyncSkipped {
+  profile: string
+  name: string
+  reason: SkipReason
+  from?: DeviceInfo
+  detail?: string
+}
+
+export interface SyncPreview {
+  id: string
+  folder: string
+  createdAt: string
+  uploads: SyncChange[]
+  downloads: SyncChange[]
+  updates: SyncChange[]
+  merges: SyncChange[]
+  conflicts: SyncConflict[]
+  skipped: SyncSkipped[]
+  errors: { name: string; deviceId: string | null; error: string }[]
+  conflictedCopies: string[]
+  duplicateDevice: boolean
+  settings: Record<string, DeviceInfo>
+}
+
+export interface SyncApplyResult {
+  profiles: { profile: string; written: string[]; backups: string[]; skipped: SyncSkipped[]; uploaded: number; conflictsLeft: string[] }[]
+  settings: unknown
+  backupDir: string | null
+}
+
+export interface SyncDevice {
+  id: string
+  name: string
+  self: boolean
+  updatedAt: string | null
+  profiles: string[]
+  files: number
+  inUse: number
+}
+
+export type SessionSyncState = { state: 'synced' | 'waiting' | 'in-use' | 'conflict'; device?: string }
+
+export interface SyncSessions {
+  setUp: boolean
+  lastSyncAt: string | null
+  sessions: Record<string, SessionSyncState>
+}
+
 export interface SettingsResponse {
   settings: Settings
   defaults: Settings
@@ -417,6 +528,16 @@ export const api = {
   resetSettings: (sections: SettingsSection[]) => send<SettingsResponse>('/api/settings/reset', 'POST', { sections }),
   reloadSettings: () => send<SettingsResponse>('/api/settings/reload', 'POST', {}),
   cloudFolders: () => get<CloudFolders>('/api/cloud/folders'),
+  cloudStatus: () => get<CloudStatusResponse>('/api/cloud/status'),
+  cloudSetup: (body: { encrypt: boolean; passphrase?: string }) => post<{ encrypted: boolean; recoveryWords: string[] | null; confirmIndexes: number[] }>('/api/cloud/setup', body),
+  cloudUnlock: (body: { passphrase?: string; recoveryWords?: string }) => post<{ ok: true }>('/api/cloud/unlock', body),
+  cloudPassphrase: (newPassphrase: string) => post<{ ok: true }>('/api/cloud/passphrase', { newPassphrase }),
+  cloudRecovery: () => post<RecoveryKeyResponse>('/api/cloud/recovery', {}),
+  cloudDisconnect: (forgetKey: boolean) => post<{ ok: true; forgotKey: boolean }>('/api/cloud/disconnect', { forgetKey }),
+  syncPreview: (profiles?: string[]) => post<SyncPreview>('/api/sync/preview', profiles ? { profiles } : {}),
+  syncApply: (previewId: string, resolutions: Record<string, string>) => post<SyncApplyResult>('/api/sync/apply', { previewId, resolutions }),
+  syncDevices: () => get<SyncDevice[]>('/api/sync/devices'),
+  syncSessions: (profile: string) => get<SyncSessions>(`/api/sync/sessions?profile=${q(profile)}`),
   allProfiles: (provider: string) => get<Profile[]>(`/api/${provider}/profiles?all=1`),
   usage: (provider: string, profile: string) => get<UsageView>(`/api/${provider}/${profile}/usage`),
   openIn: (provider: string, profile: string, app: string, target: OpenTarget) =>
