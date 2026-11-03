@@ -4,11 +4,12 @@ import { serve } from '@hono/node-server'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { Hono } from 'hono'
 import { getCookie, setCookie } from 'hono/cookie'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import path from 'node:path'
 import { listDir, safeJoin } from '../core/fs-readonly.js'
+import { cacheDir } from '../core/index-cache.js'
 import { getProvider, listProviders, registerProvider, type Profile, type Provider } from '../core/provider.js'
 import { claudeProvider } from '../core/providers/claude/index.js'
 import { profileFromDir } from '../core/providers/claude/profiles.js'
@@ -26,6 +27,7 @@ export interface ServerOptions {
 }
 
 const COOKIE = 'ads_key'
+const COOKIE_MAX_AGE = 30 * 24 * 60 * 60 // remembered across browser restarts
 const APP_STATE_REL = '.claude.json'
 
 function sameKey(a: string | undefined, b: string): boolean {
@@ -48,7 +50,7 @@ export function createApp(opts: ServerOptions & { key: string }) {
   // The CLI opens the UI with ?key=…; the UI trades it for a cookie here.
   app.post('/api/session', (c) => {
     if (!sameKey(c.req.query('key'), opts.key)) return c.json({ error: 'Invalid key' }, 401)
-    setCookie(c, COOKIE, opts.key, { httpOnly: true, sameSite: 'Strict', path: '/' })
+    setCookie(c, COOKIE, opts.key, { httpOnly: true, sameSite: 'Strict', path: '/', maxAge: COOKIE_MAX_AGE })
     return c.json({ ok: true })
   })
 
@@ -143,8 +145,27 @@ export function createApp(opts: ServerOptions & { key: string }) {
   return app
 }
 
+/** One key per machine, kept private in the cache folder, so the link and the browser cookie survive restarts. */
+function persistentKey(): string {
+  const file = path.join(cacheDir(), 'key')
+  try {
+    const existing = readFileSync(file, 'utf8').trim()
+    if (existing.length >= 32) return existing
+  } catch {
+    // first run
+  }
+  const key = randomBytes(24).toString('base64url')
+  try {
+    mkdirSync(cacheDir(), { recursive: true })
+    writeFileSync(file, key, { mode: 0o600 })
+  } catch {
+    // can't save it: this run still works, the next one gets a new key
+  }
+  return key
+}
+
 export function startServer(opts: ServerOptions) {
-  const key = opts.key ?? randomBytes(24).toString('base64url')
+  const key = opts.key ?? persistentKey()
   const app = createApp({ ...opts, key })
   const server = serve({ fetch: app.fetch, port: opts.port, hostname: '127.0.0.1' })
   return { server, key, url: `http://127.0.0.1:${opts.port}/?key=${key}` }

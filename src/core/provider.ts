@@ -32,7 +32,9 @@ export interface ProjectGroup {
   dir: string
   path: string // real project path
   pathGuessed: boolean // true when no transcript recorded the path and it was decoded from the folder name
-  sessions: SessionSummary[]
+  sessions: SessionSummary[] // empty when Claude's cleanup already deleted every conversation
+  memoryFiles: number // files in the project's memory/ folder
+  lastAt: number | null // last activity: newest session, or the folder's change time for empty projects
 }
 
 export type LiveStatus = 'working' | 'idle' | 'stale'

@@ -54,7 +54,9 @@ export interface ProjectGroup {
   dir: string
   path: string
   pathGuessed: boolean
-  sessions: SessionSummary[]
+  sessions: SessionSummary[] // empty when Claude's cleanup already deleted every conversation
+  memoryFiles: number
+  lastAt: number | null
 }
 
 export type LiveStatus = 'working' | 'idle' | 'stale'

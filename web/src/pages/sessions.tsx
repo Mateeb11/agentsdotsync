@@ -1,13 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
-import { ChevronRight, FolderOpen, MonitorDot, Search, TerminalSquare } from 'lucide-react'
+import { Brain, ChevronRight, FolderOpen, FolderX, MonitorDot, Search, TerminalSquare } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { LiveBadge, SyncBadge } from '@/components/status-badges'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api, type LiveSession, type ProjectGroup } from '@/lib/api'
 import { duration, formatBytes, formatCost, modelName, timeAgo } from '@/lib/format'
@@ -33,23 +36,26 @@ export function SessionsPage() {
   const { data, isLoading, error } = useSessions()
   const { live, stateOf, isLoading: liveLoading } = useLive()
   const [filter, setFilter] = useState('')
+  const [showEmpty, setShowEmpty] = useState(false)
 
-  const groups = useMemo(() => {
+  const withSessions = useMemo(() => (data ?? []).filter((g) => g.sessions.length), [data])
+  const empty = useMemo(() => (data ?? []).filter((g) => !g.sessions.length), [data])
+
+  const { groups, emptyShown } = useMemo(() => {
     const words = filter.toLowerCase().split(/\s+/).filter(Boolean)
-    if (!data || !words.length) return data ?? []
-    return data
-      .map((g) => ({
-        ...g,
-        sessions: g.sessions.filter((s) => {
-          const hay = `${s.title} ${g.path} ${s.gitBranch ?? ''} ${s.model ?? ''}`.toLowerCase()
-          return words.every((w) => hay.includes(w))
-        }),
-      }))
-      .filter((g) => g.sessions.length)
-  }, [data, filter])
+    const matches = (hay: string) => words.every((w) => hay.toLowerCase().includes(w))
+    if (!words.length) return { groups: withSessions, emptyShown: empty }
+    return {
+      groups: withSessions
+        .map((g) => ({ ...g, sessions: g.sessions.filter((s) => matches(`${s.title} ${g.path} ${s.gitBranch ?? ''} ${s.model ?? ''}`)) }))
+        .filter((g) => g.sessions.length),
+      emptyShown: empty.filter((g) => matches(g.path)),
+    }
+  }, [withSessions, empty, filter])
 
-  const total = data?.reduce((n, g) => n + g.sessions.length, 0) ?? 0
-  const sessionDirs = new Map(data?.flatMap((g) => g.sessions.map((s) => [s.id, g.dir] as const)) ?? [])
+  const total = withSessions.reduce((n, g) => n + g.sessions.length, 0)
+  const sessionDirs = new Map(withSessions.flatMap((g) => g.sessions.map((s) => [s.id, g.dir] as const)))
+  const nothing = !groups.length && !(showEmpty && emptyShown.length)
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
@@ -61,8 +67,14 @@ export function SessionsPage() {
           <Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter by title, project, branch…" className="pl-8" />
         </div>
         <span className="text-sm text-muted-foreground">
-          {total} sessions in {data?.length ?? 0} projects · <kbd className="rounded border px-1 text-xs">⌘K</kbd> searches inside conversations
+          {total} sessions in {withSessions.length} projects · <kbd className="rounded border px-1 text-xs">⌘K</kbd> searches inside conversations
         </span>
+        {empty.length > 0 && (
+          <Label className="ml-auto cursor-pointer gap-2 text-sm font-normal text-muted-foreground">
+            <Switch checked={showEmpty} onCheckedChange={setShowEmpty} />
+            Show empty projects ({empty.length})
+          </Label>
+        )}
       </div>
 
       {isLoading && (
@@ -73,13 +85,56 @@ export function SessionsPage() {
         </div>
       )}
       {error && <p className="text-sm text-destructive">{(error as Error).message}</p>}
-      {data && !groups.length && (
+      {data && nothing && (
         <p className="py-10 text-center text-sm text-muted-foreground">{filter ? 'No sessions match this filter.' : 'No sessions yet. Start `claude` in a project folder.'}</p>
       )}
       {groups.map((g) => (
         <ProjectCard key={g.dir} group={g} stateOf={stateOf} expanded={!!filter} />
       ))}
+
+      {showEmpty && emptyShown.length > 0 && (
+        <section className="space-y-3 pt-2">
+          <div>
+            <h2 className="font-medium">Empty projects</h2>
+            <p className="text-sm text-muted-foreground">
+              You used Claude in these folders, but no conversations are left. Claude Code deletes conversations after 30 days
+              (the <code className="font-mono text-xs">cleanupPeriodDays</code> setting). Memory files are kept.
+            </p>
+          </div>
+          {emptyShown.map((g) => (
+            <EmptyProjectCard key={g.dir} group={g} />
+          ))}
+        </section>
+      )}
     </div>
+  )
+}
+
+function EmptyProjectCard({ group }: { group: ProjectGroup }) {
+  const name = group.path.split('/').filter(Boolean).pop() ?? group.path
+  return (
+    <Card className="gap-0 py-0">
+      <div className="flex items-center gap-3 px-4 py-3">
+        <FolderX className="size-4 text-muted-foreground" />
+        <div className="min-w-0">
+          <div className="font-medium text-muted-foreground">{name}</div>
+          <div className="truncate text-xs text-muted-foreground">
+            {group.path}
+            {group.pathGuessed && ' (guessed from folder name)'}
+          </div>
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+          {group.memoryFiles > 0 ? (
+            <Badge variant="outline" className="gap-1 font-normal">
+              <Brain className="size-3" /> {group.memoryFiles} memory file{group.memoryFiles === 1 ? '' : 's'}
+            </Badge>
+          ) : (
+            <span>No memory</span>
+          )}
+          <span>· last used {timeAgo(group.lastAt)}</span>
+        </div>
+      </div>
+    </Card>
   )
 }
 
@@ -134,16 +189,18 @@ function LivePanel({ live, loading, sessionDirs }: { live: LiveSession[]; loadin
 }
 
 function ProjectCard({ group, stateOf, expanded }: { group: ProjectGroup; stateOf: ReturnType<typeof useLive>['stateOf']; expanded: boolean }) {
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(false)
+  // Closed by default; while filtering, every project with matches opens so results are visible.
+  const isOpen = open || expanded
   const [showAll, setShowAll] = useState(false)
   const navigate = useNavigate()
   const name = group.path.split('/').filter(Boolean).pop() ?? group.path
   const rows = showAll || expanded ? group.sessions : group.sessions.slice(0, PREVIEW_ROWS)
   return (
-    <Collapsible open={open} onOpenChange={setOpen}>
+    <Collapsible open={isOpen} onOpenChange={setOpen}>
       <Card className="gap-0 py-0">
         <CollapsibleTrigger className="flex w-full items-center gap-3 px-4 py-3 text-left">
-          <ChevronRight className={cn('size-4 text-muted-foreground transition-transform', open && 'rotate-90')} />
+          <ChevronRight className={cn('size-4 text-muted-foreground transition-transform', isOpen && 'rotate-90')} />
           <FolderOpen className="size-4 text-primary" />
           <div className="min-w-0">
             <div className="font-medium">{name}</div>

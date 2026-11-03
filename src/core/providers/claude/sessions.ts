@@ -3,13 +3,13 @@
 // are skipped. Files are streamed line by line; summaries are cached by size + mtime.
 
 import { createReadStream } from 'node:fs'
-import { readdir, stat } from 'node:fs/promises'
+import { readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import readline from 'node:readline'
 import { cacheFile, loadCache, saveCache } from '../../index-cache.js'
 import type { ProjectGroup, Profile, SearchHit, SessionDetail, SessionItem, SessionSummary } from '../../provider.js'
 import { redactText } from '../../redact.js'
-import { guessProjectPath } from './pathcodec.js'
+import { encodeProjectPath, guessProjectPath } from './pathcodec.js'
 
 const CACHE_VERSION = 1
 const SEARCH_PROMPTS = 40 // prompts kept per session for search
@@ -216,6 +216,38 @@ async function buildIndex(profile: Profile): Promise<Record<string, CacheEntry>>
   return s.building
 }
 
+/** Real project paths from history.jsonl ("project" on every prompt), keyed by Claude's folder name. */
+const historyPaths = new Map<string, { mtimeMs: number; paths: Map<string, string> }>()
+
+async function pathsFromHistory(profile: Profile): Promise<Map<string, string>> {
+  const file = path.join(profile.root, 'history.jsonl')
+  const st = await stat(file).catch(() => null)
+  if (!st) return new Map()
+  const hit = historyPaths.get(file)
+  if (hit && hit.mtimeMs === st.mtimeMs) return hit.paths
+  const paths = new Map<string, string>()
+  for await (const r of records(file)) {
+    if (typeof r.project === 'string') paths.set(encodeProjectPath(r.project), r.project)
+  }
+  historyPaths.set(file, { mtimeMs: st.mtimeMs, paths })
+  return paths
+}
+
+/** Older Claude versions kept projects/<dir>/sessions-index.json, whose entries record the project path. */
+async function pathFromOldIndex(dir: string): Promise<string | undefined> {
+  try {
+    const idx = JSON.parse(await readFile(path.join(dir, 'sessions-index.json'), 'utf8')) as { entries?: { projectPath?: string }[] }
+    return idx.entries?.find((e) => typeof e.projectPath === 'string')?.projectPath
+  } catch {
+    return undefined
+  }
+}
+
+async function countFiles(dir: string): Promise<number> {
+  const list = await readdir(dir, { withFileTypes: true }).catch(() => [])
+  return list.filter((e) => e.isFile()).length
+}
+
 export async function listSessions(profile: Profile): Promise<ProjectGroup[]> {
   const entries = await buildIndex(profile)
   const groups = new Map<string, SessionSummary[]>()
@@ -224,13 +256,28 @@ export async function listSessions(profile: Profile): Promise<ProjectGroup[]> {
     list.push(e.summary)
     groups.set(e.summary.projectDir, list)
   }
-  return [...groups.entries()]
-    .map(([dir, sessions]) => {
-      sessions.sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0))
-      const cwd = sessions.find((s) => s.cwd)?.cwd
-      return { dir, path: cwd ?? guessProjectPath(dir), pathGuessed: !cwd, sessions }
+
+  // Every project folder, including those whose conversations Claude's 30-day cleanup already deleted.
+  const projectsDir = path.join(profile.root, 'projects')
+  const dirs = (await readdir(projectsDir, { withFileTypes: true }).catch(() => [])).filter((d) => d.isDirectory()).map((d) => d.name)
+  const fromHistory = await pathsFromHistory(profile)
+
+  const out: ProjectGroup[] = []
+  for (const dir of new Set([...dirs, ...groups.keys()])) {
+    const sessions = (groups.get(dir) ?? []).sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0))
+    const known = sessions.find((s) => s.cwd)?.cwd ?? fromHistory.get(dir) ?? (await pathFromOldIndex(path.join(projectsDir, dir)))
+    const lastAt = sessions[0]?.lastAt ?? (await stat(path.join(projectsDir, dir)).catch(() => null))?.mtimeMs ?? null
+    out.push({
+      dir,
+      path: known ?? guessProjectPath(dir),
+      pathGuessed: !known,
+      sessions,
+      memoryFiles: await countFiles(path.join(projectsDir, dir, 'memory')),
+      lastAt,
     })
-    .sort((a, b) => (b.sessions[0]?.lastAt ?? 0) - (a.sessions[0]?.lastAt ?? 0))
+  }
+  // Projects with conversations first, newest activity first.
+  return out.sort((a, b) => Number(b.sessions.length > 0) - Number(a.sessions.length > 0) || (b.lastAt ?? 0) - (a.lastAt ?? 0))
 }
 
 export async function searchSessions(profile: Profile, query: string, limit = 30): Promise<SearchHit[]> {
