@@ -1,0 +1,126 @@
+// Thin HTTP layer over core/. Read-only: there are no routes that change files.
+
+import { serve } from '@hono/node-server'
+import { serveStatic } from '@hono/node-server/serve-static'
+import { Hono } from 'hono'
+import { getCookie, setCookie } from 'hono/cookie'
+import { existsSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
+import path from 'node:path'
+import { listDir, safeJoin } from '../core/fs-readonly.js'
+import { getProvider, listProviders, registerProvider, type Profile, type Provider } from '../core/provider.js'
+import { claudeProvider } from '../core/providers/claude/index.js'
+import { profileFromDir } from '../core/providers/claude/profiles.js'
+import { viewFile } from '../core/viewer.js'
+
+registerProvider(claudeProvider)
+
+export interface ServerOptions {
+  port: number
+  key?: string
+  /** Use these folders instead of detecting profiles (for --profile and tests). */
+  profileDirs?: string[]
+  /** Folder with the built UI; omitted in dev, where Vite serves it. */
+  webDir?: string
+}
+
+const COOKIE = 'ads_key'
+const APP_STATE_REL = '.claude.json'
+
+function sameKey(a: string | undefined, b: string): boolean {
+  if (!a) return false
+  const x = Buffer.from(a)
+  const y = Buffer.from(b)
+  return x.length === y.length && timingSafeEqual(x, y)
+}
+
+export function createApp(opts: ServerOptions & { key: string }) {
+  const app = new Hono()
+  const allowedHosts = new Set([`127.0.0.1:${opts.port}`, `localhost:${opts.port}`])
+
+  // Blocks DNS-rebinding: a page on evil.com resolving to 127.0.0.1 still sends Host: evil.com.
+  app.use('*', async (c, next) => {
+    if (!allowedHosts.has(c.req.header('host') ?? '')) return c.text('Forbidden host', 403)
+    await next()
+  })
+
+  // The CLI opens the UI with ?key=…; the UI trades it for a cookie here.
+  app.post('/api/session', (c) => {
+    if (!sameKey(c.req.query('key'), opts.key)) return c.json({ error: 'Invalid key' }, 401)
+    setCookie(c, COOKIE, opts.key, { httpOnly: true, sameSite: 'Strict', path: '/' })
+    return c.json({ ok: true })
+  })
+
+  app.use('/api/*', async (c, next) => {
+    if (!sameKey(getCookie(c, COOKIE), opts.key)) return c.json({ error: 'Open AgentsDotSync from the link printed in your terminal.' }, 401)
+    await next()
+  })
+
+  async function profilesFor(provider: Provider): Promise<Profile[]> {
+    if (opts.profileDirs?.length) return opts.profileDirs.map((d) => profileFromDir(d))
+    return provider.detectProfiles()
+  }
+
+  async function resolve(providerId: string, profileId: string) {
+    const provider = getProvider(providerId)
+    if (!provider) return null
+    const profile = (await profilesFor(provider)).find((p) => p.id === profileId)
+    return profile ? { provider, profile } : null
+  }
+
+  app.get('/api/providers', (c) => c.json(listProviders().map((p) => ({ id: p.id, displayName: p.displayName }))))
+
+  app.get('/api/:provider/profiles', async (c) => {
+    const provider = getProvider(c.req.param('provider'))
+    if (!provider) return c.json({ error: 'Unknown provider' }, 404)
+    return c.json(await profilesFor(provider))
+  })
+
+  app.get('/api/:provider/:profile/tree', async (c) => {
+    const r = await resolve(c.req.param('provider'), c.req.param('profile'))
+    if (!r) return c.json({ error: 'Unknown profile' }, 404)
+    const rel = c.req.query('path') ?? ''
+    try {
+      const entries = (await listDir(r.profile.root, rel)).map((e) => ({ ...e, category: r.provider.classify(e.relPath, e.isDir) }))
+      // The default profile's app state lives next to the folder; show it at the top level anyway.
+      if (!rel && r.profile.appStateFile && path.dirname(r.profile.appStateFile) !== r.profile.root) {
+        const st = await stat(r.profile.appStateFile)
+        entries.push({ name: APP_STATE_REL, relPath: APP_STATE_REL, isDir: false, isSymlink: false, size: st.size, mtimeMs: st.mtimeMs, category: 'config' })
+      }
+      return c.json(entries)
+    } catch (e) {
+      return c.json({ error: (e as Error).message }, 400)
+    }
+  })
+
+  app.get('/api/:provider/:profile/file', async (c) => {
+    const r = await resolve(c.req.param('provider'), c.req.param('profile'))
+    if (!r) return c.json({ error: 'Unknown profile' }, 404)
+    const rel = c.req.query('path') ?? ''
+    try {
+      const full = rel === APP_STATE_REL && r.profile.appStateFile ? r.profile.appStateFile : safeJoin(r.profile.root, rel)
+      const view = await viewFile(full, r.provider.isSecretPath(rel))
+      return c.json({ ...view, category: r.provider.classify(rel, false) })
+    } catch (e) {
+      return c.json({ error: (e as Error).message }, 400)
+    }
+  })
+
+  app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404))
+
+  if (opts.webDir && existsSync(opts.webDir)) {
+    const root = path.relative(process.cwd(), opts.webDir)
+    app.use('/*', serveStatic({ root }))
+    app.get('*', serveStatic({ root, path: 'index.html' }))
+  }
+
+  return app
+}
+
+export function startServer(opts: ServerOptions) {
+  const key = opts.key ?? randomBytes(24).toString('base64url')
+  const app = createApp({ ...opts, key })
+  const server = serve({ fetch: app.fetch, port: opts.port, hostname: '127.0.0.1' })
+  return { server, key, url: `http://127.0.0.1:${opts.port}/?key=${key}` }
+}

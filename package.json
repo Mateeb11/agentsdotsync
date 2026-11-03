@@ -1,0 +1,38 @@
+{
+  "name": "agentsdotsync",
+  "version": "0.1.0",
+  "description": "See, sync and manage your AI coding agents' setup (Claude Code first).",
+  "scripts": {
+    "dev": "tsx watch src/cli.ts --no-open --port 4417",
+    "dev:web": "npm --prefix web run dev",
+    "build": "npm --prefix web run build && tsup src/cli.ts --format esm --target node20 --clean=false --out-dir dist",
+    "start": "node dist/cli.js",
+    "test": "vitest run",
+    "typecheck": "tsc -p ."
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@hono/node-server": "^2.1.6",
+    "hono": "^4.13.16"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "tsup": "^9.0.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
+  },
+  "type": "module",
+  "bin": {
+    "agentsdotsync": "dist/cli.js",
+    "adsync": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,3 @@
+{"numStartups":3,"userID":"FAKE_USER_ID_123","oauthAccount":{"emailAddress":"test@example.com","accountUuid":"FAKE-UUID"},
+ "mcpServers":{"demo":{"type":"stdio","command":"node","args":["server.js"],"env":{"DEMO_TOKEN":"FAKE_SECRET_ENV_VALUE"}}},
+ "projects":{"/Users/test/Code/demo":{"allowedTools":[],"hasTrustDialogAccepted":true,"mcpServers":{}}}}

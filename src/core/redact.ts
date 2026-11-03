@@ -1,0 +1,50 @@
+// Masks secrets before anything leaves the server. Redaction is on by default and there is no "reveal".
+
+export const MASK = '••••••'
+
+const SECRET_KEY = /(token|secret|password|passwd|api[-_]?key|apikey|private[-_]?key|credential|auth|oauth|cookie|session[-_]?key|^userid$|^machineid$)/i
+// Keys whose whole value (object or string) is hidden, e.g. MCP server env vars and headers.
+const MASK_WHOLE_VALUE = /^(env|headers|oauthAccount)$/i
+// Keys that look secret but are harmless flags or counters.
+const SAFE_KEY = /^(hasTrustDialogAccepted|autoUpdates|authorUrl|.*(Count|At|Cache|Shown|Seen|Dismissed|Enabled|Disabled|Complete|Completed|Status)|.*-auth-status)$/i
+
+const SECRET_TEXT: RegExp[] = [
+  /\bsk-[A-Za-z0-9_-]{16,}/g, // Anthropic/OpenAI style keys
+  /\bgh[pousr]_[A-Za-z0-9]{20,}/g, // GitHub tokens
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
+  /\bxox[abprs]-[A-Za-z0-9-]{10,}/g, // Slack
+  /\bAIza[0-9A-Za-z_-]{30,}/g, // Google API keys
+  /\bya29\.[0-9A-Za-z_-]{20,}/g, // Google OAuth access tokens
+  /\bAKIA[0-9A-Z]{16}\b/g, // AWS access key id
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, // JWTs
+  /(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+]
+
+export function redactText(text: string): string {
+  let out = text
+  for (const re of SECRET_TEXT) {
+    out = out.replace(re, (m, bearer?: string) => (typeof bearer === 'string' && /^Bearer/i.test(bearer) ? bearer + MASK : MASK))
+  }
+  return out
+}
+
+function isSecretKey(key: string): boolean {
+  return SECRET_KEY.test(key) && !SAFE_KEY.test(key)
+}
+
+export function redactJson(value: unknown, key = ''): unknown {
+  if (key && MASK_WHOLE_VALUE.test(key) && value != null) {
+    if (typeof value === 'object' && !Array.isArray(value)) {
+      return Object.fromEntries(Object.keys(value as object).map((k) => [k, MASK]))
+    }
+    return MASK
+  }
+  if (key && isSecretKey(key) && (typeof value === 'string' || typeof value === 'number')) return MASK
+  if (typeof value === 'string') return redactText(value)
+  if (Array.isArray(value)) return value.map((v) => redactJson(v))
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactJson(v, k)]))
+  }
+  return value
+}
