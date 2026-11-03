@@ -8,11 +8,11 @@ import path from 'node:path'
 import readline from 'node:readline'
 import { cacheFile, loadCache, saveCache } from '../../index-cache.js'
 import { contextWindow, replyCost } from '../../pricing.js'
-import type { Compaction, ContextPoint, ProjectGroup, Profile, SearchHit, SessionDetail, SessionItem, SessionSummary, TokenCounts, UsageByDay } from '../../provider.js'
+import type { Compaction, ContextPoint, ProjectGroup, Profile, SearchHit, SessionDetail, SessionItem, SessionSummary, TokenCounts, ToolsByDay, ToolUsage, UsageByDay } from '../../provider.js'
 import { redactText } from '../../redact.js'
 import { encodeProjectPath, guessProjectPath } from './pathcodec.js'
 
-const CACHE_VERSION = 7
+const CACHE_VERSION = 8
 const SEARCH_PROMPTS = 40 // prompts kept per session for search
 const SEARCH_PROMPT_CHARS = 300
 const TOOL_INPUT_CHARS = 2000
@@ -99,6 +99,7 @@ interface CacheEntry {
   plans: string[] // plan files this session (or its sub-agents) wrote: plan mode, plus *PLAN.md files written or edited
   subagentsStamp: number // newest change in the session's sub-agent transcripts, to notice when they change
   usage: UsageByDay // tokens by day and model, this conversation and its sub-agents
+  tools: ToolsByDay // tool calls by day and tool, this conversation and its sub-agents
 }
 
 // ---------- token usage ----------
@@ -204,6 +205,54 @@ export function sumUsage(usage: UsageByDay): TokenCounts {
   return total
 }
 
+// ---------- tool calls ----------
+
+/** Counts tool calls once per call id, and failures by matching each error result back to its call. */
+class ToolTally {
+  byDay: ToolsByDay = {}
+  private calls = new Map<string, { name: string; day: string }>()
+
+  add(r: Rec) {
+    const content = message(r)?.content
+    if (r.type === 'assistant') {
+      const at = ts(r)
+      if (at === null) return
+      for (const b of blocks(content)) {
+        if (b.type !== 'tool_use' || !b.id || this.calls.has(b.id)) continue
+        const call = { name: b.name ?? 'tool', day: localDay(at) }
+        this.calls.set(b.id, call)
+        this.count(call).calls++
+      }
+    } else if (r.type === 'user') {
+      for (const b of blocks(content)) {
+        const call = b.type === 'tool_result' && b.is_error ? this.calls.get(b.tool_use_id ?? '') : undefined
+        if (call) this.count(call).errors++
+      }
+    }
+  }
+
+  private count(call: { name: string; day: string }) {
+    const day = (this.byDay[call.day] ??= {})
+    return (day[call.name] ??= { calls: 0, errors: 0 })
+  }
+}
+
+/** Totals per tool across days, most calls first. */
+export function toolTotals(byDay: ToolsByDay, days?: Set<string>): ToolUsage[] {
+  const out = new Map<string, ToolUsage>()
+  for (const [day, tools] of Object.entries(byDay)) {
+    if (days && !days.has(day)) continue
+    for (const [name, c] of Object.entries(tools)) {
+      const t = out.get(name) ?? { name, calls: 0, errors: 0, lastDay: null }
+      t.calls += c.calls
+      t.errors += c.errors
+      if (!t.lastDay || day > t.lastDay) t.lastDay = day
+      out.set(name, t)
+    }
+  }
+  return [...out.values()].sort((a, b) => b.calls - a.calls)
+}
+
 /** Sub-agent transcripts of a session: projects/<dir>/<sessionId>/subagents/*.jsonl */
 async function subagentFiles(sessionFile: string): Promise<{ files: string[]; stamp: number }> {
   const dir = path.join(sessionFile.replace(/\.jsonl$/, ''), 'subagents')
@@ -214,15 +263,17 @@ async function subagentFiles(sessionFile: string): Promise<{ files: string[]; st
 }
 
 /** Token usage and plan files written in a sub-agent transcript (sub-agents do much of the work). */
-async function scanSubagent(file: string, into: Set<string>, usage: UsageByDay, seen: Set<string>) {
+async function scanSubagent(file: string, into: Set<string>, usage: UsageByDay, seen: Set<string>, tools: ToolTally) {
   const rl = readline.createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity })
   for await (const line of rl) {
     const hasUsage = line.includes('"usage"')
     const hasPlan = line.includes('"file_path"') && /plans?\.md"/i.test(line)
-    if (!hasUsage && !hasPlan) continue // cheap filter before parsing
+    const hasTool = line.includes('"tool_use"') || line.includes('"tool_result"')
+    if (!hasUsage && !hasPlan && !hasTool) continue // cheap filter before parsing
     try {
       const r = JSON.parse(line) as Rec
       if (hasUsage) addUsage(r, usage, seen)
+      if (hasTool) tools.add(r)
       for (const b of blocks(message(r)?.content)) {
         const fp = (b.input as { file_path?: unknown } | undefined)?.file_path
         if (b.type === 'tool_use' && WRITE_TOOLS.has(b.name ?? '') && typeof fp === 'string' && PLAN_FILE.test(fp)) into.add(fp)
@@ -251,11 +302,13 @@ async function summarize(file: string, projectDir: string, size: number, mtimeMs
   const usage: UsageByDay = {}
   const seenReplies = new Set<string>()
   const seenContext = new Set<string>()
+  const tools = new ToolTally()
   // Declared with `as` so TypeScript doesn't narrow it to null before the loop assigns it.
   let ctx = null as { tokens: number; peak: number; model: string | null; compactions: number } | null
 
   for await (const r of records(file)) {
     addUsage(r, usage, seenReplies) // sidechain (sub-agent) replies use tokens too
+    tools.add(r)
     const c = replyContext(r, seenContext)
     if (c) ctx = { tokens: c.tokens, peak: Math.max(ctx?.peak ?? 0, c.tokens), model: c.model, compactions: ctx?.compactions ?? 0 }
     if (compactionOf(r)) ctx = { tokens: ctx?.tokens ?? 0, peak: ctx?.peak ?? 0, model: ctx?.model ?? null, compactions: (ctx?.compactions ?? 0) + 1 }
@@ -323,7 +376,7 @@ async function summarize(file: string, projectDir: string, size: number, mtimeMs
     context: ctx ? { ...ctx, window: contextWindow(ctx.model) } : null,
   }
   const sub = await subagentFiles(file)
-  for (const f of sub.files) await scanSubagent(f, plans, usage, seenReplies)
+  for (const f of sub.files) await scanSubagent(f, plans, usage, seenReplies, tools)
   summary.tokens = sumUsage(usage)
   return {
     size,
@@ -333,6 +386,7 @@ async function summarize(file: string, projectDir: string, size: number, mtimeMs
     plans: [...plans],
     subagentsStamp: sub.stamp,
     usage,
+    tools: tools.byDay,
   }
 }
 
@@ -464,9 +518,9 @@ export async function sessionsByPlan(profile: Profile): Promise<Map<string, Sess
   return out
 }
 
-/** Token usage of every indexed conversation, with its summary. */
-export async function usageEntries(profile: Profile): Promise<{ summary: SessionSummary; usage: UsageByDay }[]> {
-  return Object.values(await buildIndex(profile)).map((e) => ({ summary: e.summary, usage: e.usage ?? {} }))
+/** Token usage and tool calls of every indexed conversation, with its summary. */
+export async function usageEntries(profile: Profile): Promise<{ summary: SessionSummary; usage: UsageByDay; tools: ToolsByDay }[]> {
+  return Object.values(await buildIndex(profile)).map((e) => ({ summary: e.summary, usage: e.usage ?? {}, tools: e.tools ?? {} }))
 }
 
 export async function searchSessions(profile: Profile, query: string, limit = 30): Promise<SearchHit[]> {
@@ -569,5 +623,6 @@ export async function readSession(profile: Profile, projectDir: string, id: stri
 
   const entries = await buildIndex(profile)
   const summary = entries[`${projectDir}/${id}.jsonl`]?.summary ?? (await summarize(file, projectDir, st.size, st.mtimeMs)).summary
-  return { summary, items, thinkingBlocks, context: thin(context, MAX_CONTEXT_POINTS), compactions }
+  const toolsByDay = entries[`${projectDir}/${id}.jsonl`]?.tools ?? {}
+  return { summary, items, thinkingBlocks, context: thin(context, MAX_CONTEXT_POINTS), compactions, tools: toolTotals(toolsByDay) }
 }

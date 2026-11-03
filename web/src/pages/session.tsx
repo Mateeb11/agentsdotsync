@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { ContextChart } from '@/components/context-chart'
 import { ContextMeter } from '@/components/context-meter'
 import { Markdown } from '@/components/markdown'
+import { SessionTools } from '@/components/tool-usage'
 import { OpenInMenu } from '@/components/open-in-menu'
 import { LiveBadge, SyncBadge } from '@/components/status-badges'
 import { Badge } from '@/components/ui/badge'
@@ -126,6 +127,8 @@ export function SessionPage() {
           </CardContent>
         </Card>
       )}
+
+      <SessionTools tools={data.tools} />
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative w-full max-w-sm">

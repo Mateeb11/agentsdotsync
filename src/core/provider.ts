@@ -61,6 +61,14 @@ export interface TokenCounts {
   via: { anthropic: number; vertex: number; other: number } // replies by who answered, from their request ids
 }
 
+export interface ToolCount {
+  calls: number
+  errors: number // results Claude Code marked as errors (failed command, missing file, denied permission…)
+}
+
+/** Tool calls per local day and per tool name (MCP tools are named mcp__<server>__<tool>). */
+export type ToolsByDay = Record<string, Record<string, ToolCount>>
+
 /** Tokens per local day ("2026-11-03") and per model. */
 export type UsageByDay = Record<string, Record<string, TokenCounts>>
 
@@ -99,6 +107,7 @@ export interface SessionDetail {
   thinkingBlocks: number // hidden from the view, counted only
   context: ContextPoint[] // context size at each main-conversation reply (at most a few hundred points)
   compactions: Compaction[]
+  tools: ToolUsage[] // this conversation and its sub-agents, most calls first
 }
 
 export interface SearchHit {
@@ -223,9 +232,23 @@ export interface AccountView {
   via30d: TokenCounts['via'] // replies in the last 30 days by who answered
 }
 
+export interface ToolUsage {
+  name: string
+  calls: number
+  errors: number
+  lastDay: string | null
+}
+
+export interface McpServerUsage extends ToolUsage {
+  tools: number // distinct tools of this server that were called
+}
+
 export interface UsageView {
   account: AccountView
   pricesChecked: string // date the list prices in pricing.ts were checked
+  tools: ToolUsage[] // last 30 days, including sub-agents, most calls first (MCP tools grouped under mcp below)
+  mcp: McpServerUsage[] // last 30 days, by server
+  mcpUnused: { name: string; scope: 'user' | 'project'; project: string | null }[] // configured but not called in 30 days
   limits: { file: string; fetchedAt: number | null; windows: LimitWindow[] } | null // null: no status line cache yet
   today: UsagePeriod
   week: UsagePeriod

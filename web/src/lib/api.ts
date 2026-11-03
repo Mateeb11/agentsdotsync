@@ -110,6 +110,7 @@ export interface SessionDetail {
   thinkingBlocks: number
   context: ContextPoint[]
   compactions: Compaction[]
+  tools: ToolUsage[]
 }
 
 export interface SearchHit {
@@ -238,9 +239,23 @@ export interface UsagePeriod {
   topModel: string | null
 }
 
+export interface ToolUsage {
+  name: string
+  calls: number
+  errors: number
+  lastDay: string | null
+}
+
+export interface McpServerUsage extends ToolUsage {
+  tools: number
+}
+
 export interface UsageView {
   account: AccountView
   pricesChecked: string
+  tools: ToolUsage[]
+  mcp: McpServerUsage[]
+  mcpUnused: { name: string; scope: 'user' | 'project'; project: string | null }[]
   limits: { file: string; fetchedAt: number | null; windows: { id: 'five' | 'seven' | 'scoped'; label: string; pct: number | null; resetsAt: number | null }[] } | null
   today: UsagePeriod
   week: UsagePeriod

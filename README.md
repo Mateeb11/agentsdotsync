@@ -60,6 +60,19 @@ agentsdotsync [--port 4417] [--profile <dir>] [--no-open]
 3. **Profiles**: create and manage Claude Code profiles (work, personal…) from the UI.
 4. **More agents**: Codex (`~/.codex`) and Gemini CLI (`~/.gemini`).
 
+### Insights backlog
+
+More that the local files already record, planned for later:
+
+- **Efficiency:** cache hit rate and the money it saved, thinking tokens, effort level per session, web searches and fetches.
+- **What Claude did:** files changed per session (with diffs from `file-history/`), commands it ran, skills, slash commands
+  and sub-agents used per session.
+- **Time and work patterns:** how long answers took (average and slowest turns), active vs. idle time, permission mode
+  use (auto, plan, default), pasted images and text.
+- **History:** settings changes over time (from the `settings.json.bak-*` backups).
+- **Health checks:** hook and status line scripts that don't exist, very broad permission rules, unused plugins,
+  differences between profiles, very large session files, and things that could be cleaned up (listed only).
+
 ## Development
 
 ```bash

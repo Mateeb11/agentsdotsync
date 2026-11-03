@@ -3,6 +3,7 @@ import { AlertTriangle, Check, Copy, Gauge, History, MessagesSquare, Server, Use
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
+import { ToolsSection } from '@/components/tool-usage'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -55,6 +56,7 @@ export function UsagePage() {
         <TopSessions data={data} />
         <TopProjects data={data} />
       </div>
+      <ToolsSection data={data} />
       <LongTerm data={data} />
     </div>
   )

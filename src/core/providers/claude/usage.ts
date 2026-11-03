@@ -4,11 +4,12 @@
 
 import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
-import type { LimitWindow, Profile, SessionSummary, TokenCounts, UsagePeriod, UsageView } from '../../provider.js'
+import type { LimitWindow, McpServerUsage, Profile, SessionSummary, TokenCounts, ToolsByDay, ToolUsage, UsagePeriod, UsageView } from '../../provider.js'
 import { PRICES_CHECKED, replyCost } from '../../pricing.js'
 import { readAccount } from './account.js'
 import { loadHistory } from './history.js'
-import { addTokens, emptyTokens, localDay, usageEntries } from './sessions.js'
+import { readConfig } from './config.js'
+import { addTokens, emptyTokens, localDay, toolTotals, usageEntries } from './sessions.js'
 
 const DAY = 24 * 60 * 60 * 1000
 const USAGE_CACHE = 'usage-cache.env'
@@ -147,8 +148,53 @@ export async function readUsage(profile: Profile): Promise<UsageView> {
   })
   const byId = new Map<string, SessionSummary>(entries.map((e) => [e.summary.id, e.summary]))
 
+  // Tools over the same 30 days: MCP tools (mcp__<server>__<tool>) are grouped by server.
+  const allTools: ToolsByDay = {}
+  for (const { tools } of entries) {
+    for (const [day, byName] of Object.entries(tools)) {
+      const d = (allTools[day] ??= {})
+      for (const [name, c] of Object.entries(byName)) {
+        const t = (d[name] ??= { calls: 0, errors: 0 })
+        t.calls += c.calls
+        t.errors += c.errors
+      }
+    }
+  }
+  const toolList = toolTotals(allTools, inMonth)
+  const mcpByServer = new Map<string, McpServerUsage>()
+  const plainTools: ToolUsage[] = []
+  for (const t of toolList) {
+    const m = t.name.match(/^mcp__(.+?)__(.+)$/)
+    if (!m) {
+      plainTools.push(t)
+      continue
+    }
+    const s = mcpByServer.get(m[1]) ?? { name: m[1], calls: 0, errors: 0, lastDay: null, tools: 0 }
+    s.calls += t.calls
+    s.errors += t.errors
+    s.tools++
+    if (!s.lastDay || (t.lastDay && t.lastDay > s.lastDay)) s.lastDay = t.lastDay
+    mcpByServer.set(m[1], s)
+  }
+  // Claude Code builds tool names from server names with anything unusual turned into "_".
+  const norm = (n: string) => n.replace(/[^A-Za-z0-9_-]/g, '_').toLowerCase()
+  const used = new Set([...mcpByServer.keys()].map(norm))
+  const seenConfigured = new Set<string>()
+  const mcpUnused = (await readConfig(profile)).mcpServers
+    .filter((c) => !used.has(norm(c.name)))
+    .filter((c) => {
+      const key = `${c.scope}:${c.project}:${c.name}`
+      if (seenConfigured.has(key)) return false
+      seenConfigured.add(key)
+      return true
+    })
+    .map((c) => ({ name: c.name, scope: c.scope, project: c.project }))
+
   return {
     account: await readAccount(profile, periods.month.tokens.via),
+    tools: plainTools,
+    mcp: [...mcpByServer.values()].sort((a, b) => b.calls - a.calls),
+    mcpUnused,
     pricesChecked: PRICES_CHECKED,
     limits: await readLimits(profile),
     today: finish(periods.today),
