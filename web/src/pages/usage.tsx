@@ -118,6 +118,7 @@ function Limits({ limits }: { limits: UsageView['limits'] }) {
     )
   }
   const stale = limits.fetchedAt !== null && Date.now() - limits.fetchedAt > STALE_MIN * 60_000
+  const empty = limits.windows.every((w) => w.pct === null)
   return (
     <Card>
       <CardHeader>
@@ -129,15 +130,27 @@ function Limits({ limits }: { limits: UsageView['limits'] }) {
           {stale && ' It refreshes while Claude Code is open, so this may be out of date.'}
         </CardDescription>
       </CardHeader>
-      <CardContent className="grid gap-6 sm:grid-cols-3">
+      {empty && (
+        <CardContent>
+          <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+            The file <code className="font-mono text-xs">{limits.file}</code> exists but has no numbers yet. Your status line fills it in while Claude
+            Code is open.
+          </p>
+        </CardContent>
+      )}
+      <CardContent className={cn('grid gap-6 sm:grid-cols-3', empty && 'hidden')}>
         {limits.windows.map((w) => {
-          const pct = w.pct ?? 0
-          const high = pct >= 80
+          // A window whose reset time has passed has started over; the saved % is from before the reset.
+          const reset = w.resetsAt !== null && w.resetsAt <= Date.now()
+          const pct = reset ? 0 : (w.pct ?? 0)
+          const high = !reset && pct >= 80
           return (
             <div key={w.id} className="space-y-2">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="text-sm text-muted-foreground">{w.label}</span>
-                <span className="text-2xl font-semibold tabular-nums">{w.pct === null ? '—' : `${Math.round(pct)}%`}</span>
+                <span className={cn('text-2xl font-semibold tabular-nums', reset && 'text-muted-foreground')}>
+                  {w.pct === null || reset ? '—' : `${Math.round(pct)}%`}
+                </span>
               </div>
               <div className="h-2 rounded-full bg-muted" role="meter" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={w.label}>
                 <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(100, Math.max(pct > 0 ? 1 : 0, pct))}%` }} />
@@ -148,8 +161,16 @@ function Limits({ limits }: { limits: UsageView['limits'] }) {
                     <AlertTriangle className="size-3.5 text-[var(--status-idle)]" /> Close to the limit ·
                   </span>
                 )}
-                resets {timeUntil(w.resetsAt)}
-                {w.resetsAt && <span>({new Date(w.resetsAt).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })})</span>}
+                {reset ? (
+                  <span>Reset {timeAgo(w.resetsAt)}, waiting for a fresh reading from your status line</span>
+                ) : w.resetsAt ? (
+                  <>
+                    resets {timeUntil(w.resetsAt)}
+                    <span>({new Date(w.resetsAt).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })})</span>
+                  </>
+                ) : (
+                  <span>No reset time</span>
+                )}
               </div>
             </div>
           )
@@ -223,8 +244,10 @@ const shortDate = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(un
 function Columns(props: { items: { key: string; total: number; segments: { color: string; value: number }[]; tooltip: ReactNode }[]; labels: (i: number) => string | null; height?: number }) {
   const max = Math.max(1, ...props.items.map((i) => i.total))
   const h = props.height ?? 160
+  const empty = props.items.every((i) => i.total === 0)
   return (
-    <div>
+    <div className="relative">
+      {empty && <div className="absolute inset-x-0 top-0 flex items-center justify-center text-sm text-muted-foreground" style={{ height: h }}>No data yet</div>}
       <div className="flex items-end gap-[3px] border-b" style={{ height: h }}>
         {props.items.map((it) => (
           <Tooltip key={it.key}>
@@ -344,7 +367,7 @@ function PromptsChart({ data }: { data: UsageView }) {
 }
 
 function HoursChart({ hours }: { hours: number[] }) {
-  const peak = hours.indexOf(Math.max(...hours))
+  const peak = hours.some((n) => n > 0) ? hours.indexOf(Math.max(...hours)) : null
   const label = (h: number) => new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: 'numeric' })
   const items = hours.map((n, h) => ({
     key: String(h),
@@ -353,7 +376,7 @@ function HoursChart({ hours }: { hours: number[] }) {
     tooltip: `${label(h)}: ${n.toLocaleString()} prompts`,
   }))
   return (
-    <ChartCard title="When you work" description={`Prompts by hour of day, all history · busiest around ${label(peak)}`}>
+    <ChartCard title="When you work" description={`Prompts by hour of day, all history${peak === null ? '' : ` · busiest around ${label(peak)}`}`}>
       <Columns items={items} height={120} labels={(h) => (h % 6 === 0 ? label(h) : null)} />
     </ChartCard>
   )

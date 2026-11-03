@@ -30,7 +30,8 @@ async function readLimits(profile: Profile): Promise<UsageView['limits']> {
     const m = line.match(/^\s*([a-z_]+)\s*=\s*"?([^"\n]*)"?\s*$/)
     if (m && LIMIT_KEYS.has(m[1])) v[m[1]] = m[2].trim()
   }
-  const name = (v.scoped_name ?? '').replace(/[^\w .-]/g, '').slice(0, 30)
+  // Plain text only: drop any markup, then anything but letters, digits, spaces, dots and dashes.
+  const name = (v.scoped_name ?? '').replace(/<[^>]*>/g, '').replace(/[^\w .-]/g, '').trim().slice(0, 30)
   const windows: LimitWindow[] = [
     { id: 'five', label: '5-hour window', pct: num(v.five_pct), resetsAt: toMs(num(v.five_reset)) },
     { id: 'seven', label: 'Weekly · all models', pct: num(v.seven_pct), resetsAt: toMs(num(v.seven_reset)) },

@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -30,4 +30,21 @@ describe('usage', () => {
     const s = groups.flatMap((g: { sessions: unknown[] }) => g.sessions)[0]
     expect(s.tokens).toEqual({ input: 10, output: 100, cacheRead: 1000, cacheWrite: 5, replies: 1 })
   })
+})
+
+it('copes with a messy cache file from another script', async () => {
+  const dir = path.join(mkdtempSync(path.join(os.tmpdir(), 'ads-messy-')), '.claude-messy')
+  mkdirSync(dir)
+  writeFileSync(
+    path.join(dir, 'usage-cache.env'),
+    '# comment\nfive_pct="33"\nfive_reset=1793711329000\nseven_pct = 70\nscoped_name=Sonnet <b>bold</b>\nscoped_pct=abc\naccess_token=sk-ant-SHOULDNEVERSHOWUP123456\n',
+  )
+  const messy = createApp({ port: PORT, key: 'k', profileDirs: [dir] })
+  const text = await (await messy.request('/api/claude/claude-messy/usage', { headers: { host: `127.0.0.1:${PORT}`, cookie: 'ads_key=k' } })).text()
+  expect(text).not.toContain('SHOULDNEVER')
+  expect(JSON.parse(text).limits.windows).toEqual([
+    { id: 'five', label: '5-hour window', pct: 33, resetsAt: 1793711329000 },
+    { id: 'seven', label: 'Weekly · all models', pct: 70, resetsAt: null },
+    { id: 'scoped', label: 'Weekly · Sonnet bold', pct: null, resetsAt: null },
+  ])
 })
