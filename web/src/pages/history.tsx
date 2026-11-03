@@ -10,7 +10,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { api, type HistoryPrompt, type MemoryProject } from '@/lib/api'
-import { formatBytes, formatDate } from '@/lib/format'
+import { clockOpts, formatBytes, formatDate } from '@/lib/format'
 import { useProfile } from '@/lib/profile-context'
 import { cn } from '@/lib/utils'
 import { sessionPath, useSessions } from '@/pages/sessions'
@@ -121,7 +121,7 @@ function Prompts() {
                 return (
                   <li key={`${p.at}-${i}`} className="flex gap-3 px-4 py-2.5">
                     <span className="w-16 shrink-0 pt-0.5 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
-                      {p.at ? new Date(p.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : ''}
+                      {p.at ? new Date(p.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', ...clockOpts() }) : ''}
                     </span>
                     <div className="min-w-0 flex-1">
                       <p className="line-clamp-4 text-sm break-words whitespace-pre-wrap">{p.text}</p>

@@ -1,4 +1,5 @@
-// Thin HTTP layer over core/. Read-only: there are no routes that change files.
+// Thin HTTP layer over core/. Agent folders are read-only: the only route that writes is PATCH /api/settings, and it
+// can only write AgentsDotSync's own settings file.
 
 import { serve } from '@hono/node-server'
 import { serveStatic } from '@hono/node-server/serve-static'
@@ -14,7 +15,10 @@ import { getProvider, listProviders, registerProvider, type Profile, type Provid
 import { claudeProvider } from '../core/providers/claude/index.js'
 import { profileFromDir } from '../core/providers/claude/profiles.js'
 import { viewFile } from '../core/viewer.js'
-import { listOpeners, openIn, type Runner } from '../core/open-in.js'
+import { allOpeners, listOpeners, openIn, type Runner } from '../core/open-in.js'
+import { configureSecretFiles } from '../core/providers/claude/classify.js'
+import { configureRedaction } from '../core/redact.js'
+import { DEFAULTS, FILE_ONLY, forgetSettings, loadSettings, MACHINE_ONLY, resetSettings, settingsFile, SettingsError, updateSettings, type Settings } from '../core/settings.js'
 
 registerProvider(claudeProvider)
 
@@ -63,9 +67,35 @@ export function createApp(opts: ServerOptions & { key: string }) {
     await next()
   })
 
-  async function profilesFor(provider: Provider): Promise<Profile[]> {
-    if (opts.profileDirs?.length) return opts.profileDirs.map((d) => profileFromDir(d))
-    return provider.detectProfiles()
+  // Settings change masking, profiles, costs and Open in; apply them before every request (they're cached in memory).
+  let settings: Settings = DEFAULTS
+  app.use('/api/*', async (_c, next) => {
+    settings = await loadSettings()
+    configureRedaction({ textPatterns: settings.privacy.secretTextPatterns, safeEnvNames: settings.privacy.safeEnvNames })
+    configureSecretFiles(settings.privacy.secretFilePatterns)
+    await next()
+  })
+
+  /** Detected profiles plus extra folders from settings, with the user's names; hidden ones only when asked. */
+  async function profilesFor(provider: Provider, includeHidden = true): Promise<Profile[]> {
+    const base = opts.profileDirs?.length ? opts.profileDirs.map((d) => profileFromDir(d)) : await provider.detectProfiles()
+    const roots = new Set(base.map((p) => p.root))
+    const extra = settings.profiles.extraFolders.filter((d) => existsSync(d) && !roots.has(path.resolve(d))).map((d) => profileFromDir(d))
+    return [...base, ...extra]
+      .filter((p) => includeHidden || !settings.profiles.hidden.includes(p.id))
+      .map((p) => (settings.profiles.names[p.id] ? { ...p, name: settings.profiles.names[p.id] } : p))
+  }
+
+  /** Estimated costs follow the price adjustment in settings (e.g. +10% regional Vertex); applied when sending. */
+  function adjustCosts<T>(data: T): T {
+    const factor = 1 + settings.cost.adjustmentPercent / 100
+    if (factor === 1) return data
+    const walk = (v: unknown): unknown => {
+      if (Array.isArray(v)) return v.map(walk)
+      if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'costUSD' && typeof x === 'number' ? x * factor : walk(x)]))
+      return v
+    }
+    return walk(data) as T
   }
 
   async function resolve(providerId: string, profileId: string) {
@@ -80,7 +110,8 @@ export function createApp(opts: ServerOptions & { key: string }) {
   app.get('/api/:provider/profiles', async (c) => {
     const provider = getProvider(c.req.param('provider'))
     if (!provider) return c.json({ error: 'Unknown provider' }, 404)
-    return c.json(await profilesFor(provider))
+    // ?all=1 includes profiles hidden in settings (the Settings page lists them to unhide).
+    return c.json(await profilesFor(provider, c.req.query('all') === '1'))
   })
 
   app.get('/api/:provider/:profile/tree', async (c) => {
@@ -116,20 +147,20 @@ export function createApp(opts: ServerOptions & { key: string }) {
   app.get('/api/:provider/:profile/sessions', async (c) => {
     const r = await resolve(c.req.param('provider'), c.req.param('profile'))
     if (!r) return c.json({ error: 'Unknown profile' }, 404)
-    return c.json(await r.provider.listSessions(r.profile))
+    return c.json(adjustCosts(await r.provider.listSessions(r.profile)))
   })
 
   app.get('/api/:provider/:profile/sessions/:dir/:id', async (c) => {
     const r = await resolve(c.req.param('provider'), c.req.param('profile'))
     if (!r) return c.json({ error: 'Unknown profile' }, 404)
     const detail = await r.provider.readSession(r.profile, c.req.param('dir'), c.req.param('id'))
-    return detail ? c.json(detail) : c.json({ error: 'Session not found' }, 404)
+    return detail ? c.json(adjustCosts(detail)) : c.json({ error: 'Session not found' }, 404)
   })
 
   app.get('/api/:provider/:profile/search', async (c) => {
     const r = await resolve(c.req.param('provider'), c.req.param('profile'))
     if (!r) return c.json({ error: 'Unknown profile' }, 404)
-    return c.json(await r.provider.searchSessions(r.profile, c.req.query('q') ?? ''))
+    return c.json(adjustCosts(await r.provider.searchSessions(r.profile, c.req.query('q') ?? '')))
   })
 
   app.get('/api/:provider/:profile/live', async (c) => {
@@ -189,10 +220,38 @@ export function createApp(opts: ServerOptions & { key: string }) {
   app.get('/api/:provider/:profile/usage', async (c) => {
     const r = await resolve(c.req.param('provider'), c.req.param('profile'))
     if (!r) return c.json({ error: 'Unknown profile' }, 404)
-    return c.json(await r.provider.readUsage(r.profile))
+    return c.json(adjustCosts(await r.provider.readUsage(r.profile)))
   })
 
-  app.get('/api/openers', (c) => c.json(listOpeners()))
+  app.get('/api/openers', (c) => c.json(listOpeners(settings.openIn)))
+
+  // AgentsDotSync's own settings. PATCH takes { section: { key: value } }; file-only settings are refused.
+  const settingsResponse = (s: Settings) => ({ settings: s, defaults: DEFAULTS, file: settingsFile(), fileOnly: FILE_ONLY, machineOnly: MACHINE_ONLY, openers: allOpeners(s.openIn) })
+  app.get('/api/settings', (c) => c.json(settingsResponse(settings)))
+  app.patch('/api/settings', async (c) => {
+    try {
+      settings = await updateSettings(await c.req.json().catch(() => null))
+      return c.json(settingsResponse(settings))
+    } catch (e) {
+      return c.json({ error: (e as Error).message }, e instanceof SettingsError ? 400 : 500)
+    }
+  })
+  app.post('/api/settings/reset', async (c) => {
+    try {
+      const body = (await c.req.json().catch(() => null)) as { sections?: unknown } | null
+      const sections = Array.isArray(body?.sections) ? body.sections.filter((x): x is string => typeof x === 'string') : []
+      settings = await resetSettings(sections)
+      return c.json(settingsResponse(settings))
+    } catch (e) {
+      return c.json({ error: (e as Error).message }, e instanceof SettingsError ? 400 : 500)
+    }
+  })
+  // Re-read the file, e.g. after editing file-only settings by hand.
+  app.post('/api/settings/reload', async (c) => {
+    forgetSettings()
+    settings = await loadSettings()
+    return c.json(settingsResponse(settings))
+  })
 
   // "Open in…" Finder, a terminal or an editor. Only for paths the tool already lists: a file or folder in the
   // profile, a listed plan, or a known project folder. POST, so a plain link from another site can't trigger it.
@@ -207,6 +266,10 @@ export function createApp(opts: ServerOptions & { key: string }) {
       switch (body?.scope) {
         case 'root':
           target = r.profile.root
+          break
+        case 'settings':
+          // AgentsDotSync's own settings file (or its folder before the first save).
+          target = existsSync(settingsFile()) ? settingsFile() : path.dirname(settingsFile())
           break
         case 'file':
           target = value === APP_STATE_REL && r.profile.appStateFile ? r.profile.appStateFile : safeJoin(r.profile.root, value)
@@ -224,7 +287,7 @@ export function createApp(opts: ServerOptions & { key: string }) {
         }
       }
       if (!target) return c.json({ error: 'Not something AgentsDotSync can open' }, 404)
-      await openIn(appId, target, opts.runner)
+      await openIn(appId, target, opts.runner, settings.openIn)
       return c.json({ ok: true })
     } catch (e) {
       return c.json({ error: (e as Error).message }, 400)

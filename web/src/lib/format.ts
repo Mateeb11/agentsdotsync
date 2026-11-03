@@ -10,8 +10,18 @@ export function formatBytes(n: number): string {
   return `${v >= 100 ? v.toFixed(0) : v.toFixed(1)} ${units[i]}`
 }
 
+// 12/24-hour clock from settings; undefined follows the browser's language.
+let hour12: boolean | undefined
+
+export function setClock(clock: 'auto' | '12h' | '24h') {
+  hour12 = clock === 'auto' ? undefined : clock === '12h'
+}
+
+/** Add to any toLocale…String options that show a time. */
+export const clockOpts = (): { hour12?: boolean } => (hour12 === undefined ? {} : { hour12 })
+
 export function formatDate(ms: number): string {
-  return new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+  return new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', ...clockOpts() })
 }
 
 /** "just now", "5 min ago", "3 h ago", "2 days ago", then a date. */

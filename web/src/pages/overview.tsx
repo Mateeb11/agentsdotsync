@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, CircleDollarSign, ClipboardList, FolderX, MessagesSquare, MonitorDot, ServerCog, Sparkles, Unlink, HelpCircle, Clock } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { AlertTriangle, CircleDollarSign, ClipboardList, FolderX, HardDrive, MessagesSquare, MonitorDot, ServerCog, Sparkles, Unlink, HelpCircle, Clock, Undo2, X } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { LiveBadge } from '@/components/status-badges'
+import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -10,12 +11,13 @@ import { api, type Category } from '@/lib/api'
 import { formatBytes, formatUSD, timeAgo } from '@/lib/format'
 import { useLive } from '@/lib/live'
 import { useProfile } from '@/lib/profile-context'
+import { cn } from '@/lib/utils'
+import { useSetting } from '@/lib/settings'
 import { sessionPath, useSessions } from '@/pages/sessions'
 import { Limits } from '@/pages/usage'
 
 const DAY = 24 * 60 * 60 * 1000
 const DEFAULT_CLEANUP_DAYS = 30
-const WARN_DAYS = 5 // warn about sessions this close to being removed
 
 const CATEGORY_LABEL: Record<Category, string> = {
   sessions: 'Sessions & history',
@@ -31,6 +33,10 @@ export function OverviewPage() {
   const enabled = !!profile
   const id = profile?.id ?? ''
   const sessions = useSessions()
+  const [warnDays] = useSetting('warnings', 'cleanupWarningDays', 5)
+  const [dismissed, setDismissed] = useSetting('dismissed', 'attention', [])
+  const [showDismissed, setShowDismissed] = useState(false)
+  const [showCost] = useSetting('cost', 'show', true)
   const { live } = useLive()
   const tree = useQuery({ queryKey: ['tree', provider, id, ''], queryFn: () => api.tree(provider, id), enabled })
   const skills = useQuery({ queryKey: ['skills', provider, id], queryFn: () => api.skills(provider, id), enabled })
@@ -55,42 +61,51 @@ export function OverviewPage() {
   // Claude Code removes sessions that have been inactive longer than cleanupPeriodDays.
   const cleanupSetting = config.data?.settings.find((s) => s.key === 'cleanupPeriodDays' && !s.overridden)?.value
   const cleanupDays = typeof cleanupSetting === 'number' ? cleanupSetting : DEFAULT_CLEANUP_DAYS
-  const expiring = allSessions.filter((s) => s.lastAt && Date.now() - s.lastAt > (cleanupDays - WARN_DAYS) * DAY)
+  const expiring = allSessions.filter((s) => s.lastAt && Date.now() - s.lastAt > (cleanupDays - warnDays) * DAY)
   const brokenSkills = (skills.data ?? []).filter((s) => s.brokenLink)
   const missingProjects = (appState.data?.projects ?? []).filter((p) => !p.exists).length
   const existingPlans = (plans.data ?? []).filter((p) => p.exists)
 
-  const warnings: { icon: ReactNode; text: ReactNode; to: string }[] = []
+  // Each item has an id that changes when something new appears, so a dismissed item comes back if it gets worse.
+  const warnings: { id: string; icon: ReactNode; text: ReactNode; to: string }[] = []
   if (expiring.length)
     warnings.push({
+      id: `cleanup:${expiring.length}`,
       icon: <Clock className="size-4" />,
-      text: `${expiring.length} session${expiring.length === 1 ? ' is' : 's are'} close to Claude's ${cleanupDays}-day cleanup and may be removed within ${WARN_DAYS} days. Sync (Phase 2) will keep a copy.`,
+      text: `${expiring.length} session${expiring.length === 1 ? ' is' : 's are'} close to Claude's ${cleanupDays}-day cleanup and may be removed within ${warnDays} days. Sync (Phase 2) will keep a copy.`,
       to: '/sessions',
     })
   if (brokenSkills.length)
     warnings.push({
+      id: `broken-skills:${brokenSkills.map((s) => s.name).join(',')}`,
       icon: <Unlink className="size-4" />,
       text: `${brokenSkills.length} skill link${brokenSkills.length === 1 ? ' is' : 's are'} broken: ${brokenSkills.map((s) => s.name).join(', ')}. Claude can't load ${brokenSkills.length === 1 ? 'it' : 'them'}.`,
       to: `/skills?skill=${encodeURIComponent(brokenSkills[0]?.relPath ?? '')}`,
     })
   if (stale)
     warnings.push({
+      id: `stale:${stale}`,
       icon: <MonitorDot className="size-4" />,
       text: `${stale} session status file${stale === 1 ? ' was' : 's were'} left behind by a Claude that closed or crashed.`,
       to: '/sessions',
     })
   if (missingProjects)
     warnings.push({
+      id: `missing-projects:${missingProjects}`,
       icon: <FolderX className="size-4" />,
       text: `${missingProjects} project${missingProjects === 1 ? '' : 's'} in .claude.json point to folders that no longer exist.`,
       to: '/app-state',
     })
   if (unknownFiles)
     warnings.push({
+      id: `unknown-files:${unknownFiles}`,
       icon: <HelpCircle className="size-4" />,
       text: `${unknownFiles} item${unknownFiles === 1 ? '' : 's'} in the profile folder ${unknownFiles === 1 ? "isn't" : "aren't"} recognized yet.`,
       to: '/explorer',
     })
+
+  const shownWarnings = warnings.filter((w) => !dismissed.includes(w.id))
+  const hiddenCount = warnings.length - shownWarnings.length
 
   const loading = sessions.isLoading || tree.isLoading
   return (
@@ -102,14 +117,19 @@ export function OverviewPage() {
         <Stat to="/skills" icon={<Sparkles />} label="Skills" value={skills.data?.length} note={`${(skills.data ?? []).filter((s) => s.isSymlink).length} linked`} loading={skills.isLoading} />
         <Stat to="/plans" icon={<ClipboardList />} label="Plans" value={existingPlans.length} note={`${(plans.data?.length ?? 0) - existingPlans.length} deleted`} loading={plans.isLoading} />
         <Stat to="/config" icon={<ServerCog />} label="MCP servers" value={config.data?.mcpServers.length} note={`${config.data?.plugins.length ?? 0} plugin${config.data?.plugins.length === 1 ? '' : 's'}`} loading={config.isLoading} />
-        <Stat
-          to="/usage"
-          icon={<CircleDollarSign />}
-          label="Est. cost, 30d"
-          value={usage.data ? formatUSD(usage.data.month.tokens.costUSD) : undefined}
-          note={usage.data ? `today ${formatUSD(usage.data.today.tokens.costUSD)} · estimate` : undefined}
-          loading={usage.isLoading}
-        />
+        {/* With costs turned off in settings, the last tile shows disk use instead. */}
+        {showCost ? (
+          <Stat
+            to="/usage"
+            icon={<CircleDollarSign />}
+            label="Est. cost, 30d"
+            value={usage.data ? formatUSD(usage.data.month.tokens.costUSD) : undefined}
+            note={usage.data ? `today ${formatUSD(usage.data.today.tokens.costUSD)} · estimate` : undefined}
+            loading={usage.isLoading}
+          />
+        ) : (
+          <Stat to="/explorer" icon={<HardDrive />} label="Disk used" value={formatBytes(diskTotal)} note={profile?.root.replace(/^\/Users\/[^/]+/, '~')} loading={tree.isLoading} />
+        )}
       </div>
 
       <div className="grid gap-4 lg:grid-cols-5">
@@ -152,18 +172,41 @@ export function OverviewPage() {
               <AlertTriangle className="size-4 text-[var(--status-idle)]" />
               Needs attention
             </CardTitle>
-            <CardDescription>{warnings.length ? `${warnings.length} thing${warnings.length === 1 ? '' : 's'} worth a look` : 'Nothing right now.'}</CardDescription>
+            <CardDescription>
+              {shownWarnings.length ? `${shownWarnings.length} thing${shownWarnings.length === 1 ? '' : 's'} worth a look` : 'Nothing right now.'}
+              {hiddenCount > 0 && (
+                <>
+                  {' · '}
+                  <button type="button" className="text-primary hover:underline" onClick={() => setShowDismissed(!showDismissed)}>
+                    {showDismissed ? 'hide dismissed' : `${hiddenCount} dismissed`}
+                  </button>
+                </>
+              )}
+            </CardDescription>
           </CardHeader>
           <CardContent>
             <ul className="space-y-2">
-              {warnings.map((w, i) => (
-                <li key={i}>
-                  <Link to={w.to} className="flex gap-2.5 rounded-lg border p-2.5 text-sm hover:border-primary/40 hover:bg-accent/40">
-                    <span className="mt-0.5 text-muted-foreground">{w.icon}</span>
-                    <span>{w.text}</span>
-                  </Link>
-                </li>
-              ))}
+              {(showDismissed ? warnings : shownWarnings).map((w) => {
+                const isDismissed = dismissed.includes(w.id)
+                return (
+                  <li key={w.id} className={cn('group relative', isDismissed && 'opacity-60')}>
+                    <Link to={w.to} className="flex gap-2.5 rounded-lg border p-2.5 pr-9 text-sm hover:border-primary/40 hover:bg-accent/40">
+                      <span className="mt-0.5 text-muted-foreground">{w.icon}</span>
+                      <span>{w.text}</span>
+                    </Link>
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      className="absolute top-2 right-2 text-muted-foreground"
+                      aria-label={isDismissed ? 'Show this again' : 'Dismiss'}
+                      title={isDismissed ? 'Show this again' : 'Dismiss'}
+                      onClick={() => setDismissed(isDismissed ? dismissed.filter((d) => d !== w.id) : [...dismissed, w.id])}
+                    >
+                      {isDismissed ? <Undo2 /> : <X />}
+                    </Button>
+                  </li>
+                )
+              })}
             </ul>
           </CardContent>
         </Card>

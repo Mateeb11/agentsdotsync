@@ -1,4 +1,5 @@
-import { AlertTriangle, Plug, Sparkles, Wrench } from 'lucide-react'
+import { AlertTriangle, Plug, Sparkles, Undo2, Wrench, X } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -6,9 +7,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { McpServerUsage, SkillUsage, ToolUsage, UsageView } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { useSetting } from '@/lib/settings'
 
-/** A failure rate worth pointing out (with an icon and words, not color alone). */
-const HIGH_FAILURE = 0.05
 
 const rate = (t: ToolUsage) => (t.calls ? t.errors / t.calls : 0)
 const shortDay = (d: string | null) => (d ? new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '—')
@@ -17,7 +17,9 @@ export const toolLabel = (name: string) => name.replace(/^mcp__(.+?)__(.+)$/, '$
 
 function Failures({ t }: { t: ToolUsage }) {
   if (!t.errors) return <span className="text-muted-foreground">—</span>
-  const high = rate(t) >= HIGH_FAILURE
+  // A failure share worth pointing out (settings, default 5%), with an icon and words, not color alone.
+  const [flagAt] = useSetting('warnings', 'toolFailure', 5)
+  const high = rate(t) * 100 >= flagAt
   return (
     <span className={cn('inline-flex items-center gap-1 tabular-nums', high ? 'text-foreground' : 'text-muted-foreground')}>
       {high && <AlertTriangle className="size-3 text-[var(--status-idle)]" aria-hidden />}
@@ -71,28 +73,21 @@ export function ToolsSection({ data }: { data: UsageView }) {
           </CardHeader>
           <CardContent className="space-y-4">
             {data.mcp.length ? <McpTable servers={data.mcp} /> : <p className="text-sm text-muted-foreground">No MCP tools were called in the last 30 days.</p>}
-            {data.mcpUnused.length > 0 && (
-              <div className="space-y-2">
-                <h3 className="text-sm font-medium">Configured, not used in 30 days</h3>
-                <ul className="flex flex-wrap gap-1.5">
-                  {data.mcpUnused.map((m) => (
-                    <li key={`${m.scope}-${m.project}-${m.name}`}>
-                      <Tooltip>
-                        <TooltipTrigger render={<Badge variant="outline" className="gap-1 font-normal" />}>
-                          {m.name}
-                          <span className="text-muted-foreground">· {m.scope === 'user' ? 'all projects' : m.project?.split('/').filter(Boolean).pop()}</span>
-                        </TooltipTrigger>
-                        <TooltipContent>{m.scope === 'user' ? 'Loaded in every project.' : `Only loaded in ${m.project}.`}</TooltipContent>
-                      </Tooltip>
-                    </li>
-                  ))}
-                </ul>
-                <p className="text-xs text-muted-foreground">
-                  Servers that are loaded but never called still add their tool descriptions to every conversation. Project servers only load in their
-                  project, so they also show here when you haven't worked there lately.
-                </p>
-              </div>
-            )}
+            <DismissableList
+              title="Configured, not used in 30 days"
+              setting="mcpServers"
+              items={data.mcpUnused.map((m) => ({
+                key: `${m.scope}:${m.project ?? ''}:${m.name}`,
+                label: (
+                  <>
+                    {m.name}
+                    <span className="text-muted-foreground">· {m.scope === 'user' ? 'all projects' : m.project?.split('/').filter(Boolean).pop()}</span>
+                  </>
+                ),
+                hint: m.scope === 'user' ? 'Loaded in every project.' : `Only loaded in ${m.project}.`,
+              }))}
+              note="Servers that are loaded but never called still add their tool descriptions to every conversation. Project servers only load in their project, so they also show here when you haven't worked there lately."
+            />
           </CardContent>
         </Card>
       </div>
@@ -146,23 +141,12 @@ function SkillsCard({ skills, unused }: { skills: SkillUsage[]; unused: string[]
         ) : (
           <p className="text-sm text-muted-foreground">No skills were used in the last 30 days.</p>
         )}
-        {unused.length > 0 && (
-          <div className="space-y-2">
-            <h3 className="text-sm font-medium">Your skills not used in 30 days ({unused.length})</h3>
-            <ul className="flex flex-wrap gap-1.5">
-              {unused.map((name) => (
-                <li key={name}>
-                  <Badge variant="outline" className="font-normal" render={<Link to={`/skills?skill=${encodeURIComponent(`skills/${name}`)}`} />}>
-                    {name}
-                  </Badge>
-                </li>
-              ))}
-            </ul>
-            <p className="text-xs text-muted-foreground">
-              Every installed skill adds its name and description to each conversation, so Claude can pick it. Skills you never use only take up room.
-            </p>
-          </div>
-        )}
+        <DismissableList
+          title="Your skills not used in 30 days"
+          setting="skills"
+          items={unused.map((name) => ({ key: name, label: name, href: `/skills?skill=${encodeURIComponent(`skills/${name}`)}` }))}
+          note="Every installed skill adds its name and description to each conversation, so Claude can pick it. Skills you never use only take up room."
+        />
       </CardContent>
     </Card>
   )
@@ -199,6 +183,7 @@ function McpTable({ servers }: { servers: McpServerUsage[] }) {
 
 /** Conversation page: the skills and tools this conversation used, as compact chips. */
 export function SessionTools({ tools, skills }: { tools: ToolUsage[]; skills: SkillUsage[] }) {
+  const [flagAt] = useSetting('warnings', 'toolFailure', 5)
   if (!tools.length && !skills.length) return null
   const calls = tools.reduce((n, t) => n + t.calls, 0)
   const errors = tools.reduce((n, t) => n + t.errors, 0)
@@ -233,7 +218,7 @@ export function SessionTools({ tools, skills }: { tools: ToolUsage[]; skills: Sk
                 <span className="tabular-nums">{t.calls}</span>
                 {t.errors > 0 && (
                   <span className="flex items-center gap-0.5 text-muted-foreground">
-                    · {rate(t) >= HIGH_FAILURE && <AlertTriangle className="size-3 text-[var(--status-idle)]" aria-hidden />}
+                    · {rate(t) * 100 >= flagAt && <AlertTriangle className="size-3 text-[var(--status-idle)]" aria-hidden />}
                     {t.errors} failed
                   </span>
                 )}
@@ -243,5 +228,69 @@ export function SessionTools({ tools, skills }: { tools: ToolUsage[]; skills: Sk
         </ul>
       </CardContent>
     </Card>
+  )
+}
+
+/** Chips that can be dismissed (×) into settings, with a "hidden · show" toggle to bring them back. */
+function DismissableList(props: {
+  title: string
+  setting: 'mcpServers' | 'skills'
+  items: { key: string; label: ReactNode; hint?: string; href?: string }[]
+  note: string
+}) {
+  const [dismissed, setDismissed] = useSetting('dismissed', props.setting, [])
+  const [showHidden, setShowHidden] = useState(false)
+  const hidden = props.items.filter((i) => dismissed.includes(i.key)).length
+  const items = showHidden ? props.items : props.items.filter((i) => !dismissed.includes(i.key))
+  if (!props.items.length) return null
+  return (
+    <div className="space-y-2">
+      <h3 className="text-sm font-medium">
+        {props.title} ({props.items.length - hidden})
+        {hidden > 0 && (
+          <button type="button" className="ml-2 text-xs font-normal text-primary hover:underline" onClick={() => setShowHidden(!showHidden)}>
+            {showHidden ? 'hide dismissed' : `${hidden} dismissed`}
+          </button>
+        )}
+      </h3>
+      <ul className="flex flex-wrap gap-1.5">
+        {items.map((i) => {
+          const isHidden = dismissed.includes(i.key)
+          const chip = (
+            <Badge variant="outline" className={cn('gap-1 pr-0.5 font-normal', isHidden && 'opacity-60')}>
+              {i.href ? (
+                <Link to={i.href} className="hover:underline">
+                  {i.label}
+                </Link>
+              ) : (
+                i.label
+              )}
+              <button
+                type="button"
+                className="ml-0.5 rounded-sm p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                aria-label={isHidden ? 'Show again' : 'Dismiss'}
+                title={isHidden ? 'Show again' : 'Dismiss'}
+                onClick={() => setDismissed(isHidden ? dismissed.filter((d) => d !== i.key) : [...dismissed, i.key])}
+              >
+                {isHidden ? <Undo2 className="size-3" /> : <X className="size-3" />}
+              </button>
+            </Badge>
+          )
+          return (
+            <li key={i.key}>
+              {i.hint ? (
+                <Tooltip>
+                  <TooltipTrigger render={<span />}>{chip}</TooltipTrigger>
+                  <TooltipContent>{i.hint}</TooltipContent>
+                </Tooltip>
+              ) : (
+                chip
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      {items.length > 0 && <p className="text-xs text-muted-foreground">{props.note}</p>}
+    </div>
   )
 }

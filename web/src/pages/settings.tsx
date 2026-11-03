@@ -1,0 +1,393 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { ArrowUp, Cloud, Laptop, Lock, RefreshCw, RotateCcw } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { toast } from 'sonner'
+import { OpenInMenu } from '@/components/open-in-menu'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
+import { Textarea } from '@/components/ui/textarea'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { api, type Settings, type SettingsSection } from '@/lib/api'
+import { useProfile } from '@/lib/profile-context'
+import { useSettings } from '@/lib/settings'
+
+type Patch = Partial<{ [S in SettingsSection]: Partial<Settings[S]> }>
+
+export function SettingsPage() {
+  const { data, update } = useSettings()
+  const qc = useQueryClient()
+  if (!data) return null
+  const s = data.settings
+  const machine = (key: string) => data.machineOnly.includes(key)
+  const fileOnly = (key: string) => data.fileOnly.includes(key)
+
+  const reset = async (sections: SettingsSection[]) => {
+    try {
+      qc.setQueryData(['settings'], await api.resetSettings(sections))
+      toast.success('Back to the defaults')
+    } catch (e) {
+      toast.error((e as Error).message)
+    }
+  }
+  const reload = async () => {
+    qc.setQueryData(['settings'], await api.reloadSettings())
+    qc.invalidateQueries()
+    toast.success('Settings reloaded from the file')
+  }
+  const field = (section: SettingsSection, key: string) => ({ machine: machine(`${section}.${key}`), fileOnly: fileOnly(`${section}.${key}`) })
+  const set = (patch: Patch) => update(patch)
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-6">
+      <Card>
+        <CardContent className="flex flex-wrap items-center gap-3 text-sm">
+          <div className="min-w-0 flex-1">
+            <div className="font-medium">Settings file</div>
+            <code className="block truncate font-mono text-xs text-muted-foreground" title={data.file}>
+              {data.file}
+            </code>
+          </div>
+          <Button size="sm" variant="outline" className="gap-1.5" onClick={reload}>
+            <RefreshCw className="size-3.5" /> Reload from file
+          </Button>
+          <OpenInMenu target={{ scope: 'settings' }} path={data.file} />
+          <p className="w-full text-xs text-muted-foreground">
+            Changes save on their own. Settings marked <Lock className="inline size-3" /> can only be changed in the file, because they let
+            AgentsDotSync do more (run a command, read another folder, show a hidden value). After editing the file, press Reload.
+          </p>
+        </CardContent>
+      </Card>
+
+      <Section title="General" onReset={() => reset(['general'])}>
+        <Row label="Start page" hint="The page that opens when you start AgentsDotSync." {...field('general', 'startPage')}>
+          <Select
+            value={s.general.startPage}
+            options={[
+              ['/', 'Overview'],
+              ['/usage', 'Usage'],
+              ['/sessions', 'Sessions'],
+              ['/skills', 'Skills'],
+              ['/plans', 'Plans'],
+            ]}
+            onChange={(v) => set({ general: { startPage: v as Settings['general']['startPage'] } })}
+          />
+        </Row>
+        <Row label="Clock" hint="How times are shown." {...field('general', 'clock')}>
+          <Select
+            value={s.general.clock}
+            options={[
+              ['auto', 'Like my system'],
+              ['12h', '12-hour'],
+              ['24h', '24-hour'],
+            ]}
+            onChange={(v) => set({ general: { clock: v as Settings['general']['clock'] } })}
+          />
+        </Row>
+        <Row label="Open the browser on start" hint="Off: the link is only printed in the terminal." {...field('general', 'openBrowser')}>
+          <Switch checked={s.general.openBrowser} onCheckedChange={(v) => set({ general: { openBrowser: v } })} />
+        </Row>
+        <Row label="Port" hint="Used the next time you start AgentsDotSync. The --port flag still wins." {...field('general', 'port')}>
+          <NumberInput value={s.general.port} min={1024} max={65535} onChange={(v) => set({ general: { port: v } })} />
+        </Row>
+      </Section>
+
+      <Section title="Sessions" onReset={() => reset(['sessions'])}>
+        <Row label="Projects open by default" hint="On the Sessions page." {...field('sessions', 'projectsOpen')}>
+          <Switch checked={s.sessions.projectsOpen} onCheckedChange={(v) => set({ sessions: { projectsOpen: v } })} />
+        </Row>
+        <Row label="Sessions shown per project" hint='Before "Show all".' {...field('sessions', 'previewRows')}>
+          <NumberInput value={s.sessions.previewRows} min={1} max={50} onChange={(v) => set({ sessions: { previewRows: v } })} />
+        </Row>
+        <Row label="Live status refresh (seconds)" hint="How often open sessions are checked." {...field('sessions', 'liveRefreshSeconds')}>
+          <NumberInput value={s.sessions.liveRefreshSeconds} min={1} max={60} onChange={(v) => set({ sessions: { liveRefreshSeconds: v } })} />
+        </Row>
+      </Section>
+
+      <Section title="Warnings" onReset={() => reset(['warnings'])}>
+        <Row label="Context near the limit (%)" hint="A conversation is flagged when its context passes this share of the window." {...field('warnings', 'contextNearLimit')}>
+          <NumberInput value={s.warnings.contextNearLimit} min={10} max={100} onChange={(v) => set({ warnings: { contextNearLimit: v } })} />
+        </Row>
+        <Row label="Plan limit warning (%)" hint={'Shows "Close to the limit" on the 5-hour and weekly meters.'} {...field('warnings', 'planLimit')}>
+          <NumberInput value={s.warnings.planLimit} min={10} max={100} onChange={(v) => set({ warnings: { planLimit: v } })} />
+        </Row>
+        <Row label="Cleanup warning (days before)" hint="Warns about sessions this many days before Claude's cleanup removes them." {...field('warnings', 'cleanupWarningDays')}>
+          <NumberInput value={s.warnings.cleanupWarningDays} min={0} max={30} onChange={(v) => set({ warnings: { cleanupWarningDays: v } })} />
+        </Row>
+        <Row label="Tool failures flagged at (%)" hint="Tools and MCP servers failing more often than this get a warning icon." {...field('warnings', 'toolFailure')}>
+          <NumberInput value={s.warnings.toolFailure} min={1} max={100} onChange={(v) => set({ warnings: { toolFailure: v } })} />
+        </Row>
+      </Section>
+
+      <Section title="Cost" onReset={() => reset(['cost'])}>
+        <Row label="Show estimated costs" hint="Off: only tokens are shown." {...field('cost', 'show')}>
+          <Switch checked={s.cost.show} onCheckedChange={(v) => set({ cost: { show: v } })} />
+        </Row>
+        <Row
+          label="Price adjustment (%)"
+          hint="Added to every estimate, e.g. 10 for a regional Vertex endpoint, or -15 for a company discount."
+          {...field('cost', 'adjustmentPercent')}
+        >
+          <NumberInput value={s.cost.adjustmentPercent} min={-90} max={200} onChange={(v) => set({ cost: { adjustmentPercent: v } })} />
+        </Row>
+      </Section>
+
+      <OpenInSection onReset={() => reset(['openIn'])} />
+      <ProfilesSection onReset={() => reset(['profiles'])} />
+
+      <Section title="Privacy" onReset={() => reset(['privacy'])}>
+        <p className="text-xs text-muted-foreground">
+          These are added to the built-in rules, which always stay on. Patterns are regular expressions, one per line.
+        </p>
+        <Row label="Secret files" hint="Paths inside the profile folder that are never opened, e.g. ^private/ or \.pem$" {...field('privacy', 'secretFilePatterns')}>
+          <PatternList value={s.privacy.secretFilePatterns} onChange={(v) => set({ privacy: { secretFilePatterns: v } })} />
+        </Row>
+        <Row label="Secret text" hint="Text masked everywhere it appears, e.g. your company's token format: acme_[A-Za-z0-9]{24}" {...field('privacy', 'secretTextPatterns')}>
+          <PatternList value={s.privacy.secretTextPatterns} onChange={(v) => set({ privacy: { secretTextPatterns: v } })} />
+        </Row>
+        <Row label="Env values that may be shown" hint="Names of settings env variables whose values aren't secret, e.g. CLOUD_ML_REGION." {...field('privacy', 'safeEnvNames')}>
+          <FileValue values={s.privacy.safeEnvNames} />
+        </Row>
+      </Section>
+
+      <Section title="Dismissed" onReset={() => reset(['dismissed'])} resetLabel="Show all again">
+        <Row label="Needs attention" hint="Items hidden on the Overview." machine={false} fileOnly={false}>
+          <span className="text-sm text-muted-foreground">{s.dismissed.attention.length} hidden</span>
+        </Row>
+        <Row label="Unused MCP servers" hint="Hidden on the Usage page." machine={false} fileOnly={false}>
+          <span className="text-sm text-muted-foreground">{s.dismissed.mcpServers.length} hidden</span>
+        </Row>
+        <Row label="Unused skills" hint="Hidden on the Usage page." machine={false} fileOnly={false}>
+          <span className="text-sm text-muted-foreground">{s.dismissed.skills.length} hidden</span>
+        </Row>
+      </Section>
+
+      <Section title="Remembered choices" onReset={() => reset(['ui'])} resetLabel="Forget them">
+        <p className="text-xs text-muted-foreground">
+          Saved as you use the app: theme ({s.ui.theme}), message order ({s.ui.messageOrder}), ended-recently window ({s.ui.endedWindow}h), usage period (
+          {s.ui.usagePeriod}), plans filter ({s.ui.plansFilter}), empty projects ({s.ui.showEmptyProjects ? 'shown' : 'hidden'}), deleted plans (
+          {s.ui.showDeletedPlans ? 'shown' : 'hidden'}), missing folders ({s.ui.hideMissingFolders ? 'hidden' : 'shown'}), last profile (
+          {s.ui.lastProfile ?? 'none'}).
+        </p>
+      </Section>
+    </div>
+  )
+}
+
+// ---------- pieces ----------
+
+function Section({ title, children, onReset, resetLabel = 'Reset' }: { title: string; children: ReactNode; onReset: () => void; resetLabel?: string }) {
+  return (
+    <Card>
+      <CardHeader className="flex flex-row items-center">
+        <CardTitle className="text-base">{title}</CardTitle>
+        <Button size="sm" variant="ghost" className="ml-auto gap-1.5 text-muted-foreground" onClick={onReset}>
+          <RotateCcw className="size-3.5" /> {resetLabel}
+        </Button>
+      </CardHeader>
+      <CardContent className="divide-y">{children}</CardContent>
+    </Card>
+  )
+}
+
+function Row({ label, hint, machine, fileOnly, children }: { label: string; hint: string; machine: boolean; fileOnly: boolean; children: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0">
+      <div className="min-w-0 flex-1 basis-64">
+        <div className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
+          {label}
+          <Scope machine={machine} />
+          {fileOnly && (
+            <Tooltip>
+              <TooltipTrigger render={<Badge variant="outline" className="gap-1 font-normal text-muted-foreground" />}>
+                <Lock className="size-3" /> file only
+              </TooltipTrigger>
+              <TooltipContent>Change it in the settings file, then press Reload.</TooltipContent>
+            </Tooltip>
+          )}
+        </div>
+        <p className="text-xs text-muted-foreground">{hint}</p>
+      </div>
+      <div className="shrink-0">{children}</div>
+    </div>
+  )
+}
+
+function Scope({ machine }: { machine: boolean }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<Badge variant="secondary" className="gap-1 font-normal" />}>
+        {machine ? <Laptop className="size-3" /> : <Cloud className="size-3" />}
+        {machine ? 'this machine' : 'follows you'}
+      </TooltipTrigger>
+      <TooltipContent>{machine ? 'Stays on this computer, even when sync is on.' : 'Will sync to your other devices once cloud sync (Phase 2) is on.'}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+function Select({ value, options, onChange }: { value: string; options: [string, string][]; onChange: (v: string) => void }) {
+  return (
+    <select value={value} onChange={(e) => onChange(e.target.value)} className="h-8 rounded-md border bg-background px-2 text-sm">
+      {options.map(([v, label]) => (
+        <option key={v} value={v}>
+          {label}
+        </option>
+      ))}
+    </select>
+  )
+}
+
+/** Saves when the value is a whole number in range and the field loses focus or Enter is pressed. */
+function NumberInput({ value, min, max, onChange }: { value: number; min: number; max: number; onChange: (v: number) => void }) {
+  const [text, setText] = useState(String(value))
+  const [prev, setPrev] = useState(value)
+  if (prev !== value) {
+    setPrev(value)
+    setText(String(value))
+  }
+  const commit = () => {
+    const n = Number(text)
+    if (Number.isInteger(n) && n >= min && n <= max) {
+      if (n !== value) onChange(n)
+    } else {
+      toast.error(`Use a whole number from ${min} to ${max}`)
+      setText(String(value))
+    }
+  }
+  return (
+    <Input
+      type="number"
+      className="h-8 w-28"
+      value={text}
+      min={min}
+      max={max}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => e.key === 'Enter' && commit()}
+    />
+  )
+}
+
+/** One regular expression per line; invalid lines are pointed out instead of saved. */
+function PatternList({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const [text, setText] = useState(value.join('\n'))
+  const commit = () => {
+    const lines = text
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean)
+    const bad = lines.filter((l) => {
+      try {
+        new RegExp(l)
+        return false
+      } catch {
+        return true
+      }
+    })
+    if (bad.length) return toast.error(`Not a valid pattern: ${bad[0]}`)
+    if (lines.join('\n') !== value.join('\n')) onChange(lines)
+  }
+  return <Textarea className="h-20 w-72 font-mono text-xs" value={text} onChange={(e) => setText(e.target.value)} onBlur={commit} placeholder="one per line" />
+}
+
+function FileValue({ values }: { values: string[] }) {
+  return values.length ? (
+    <code className="block max-w-72 truncate font-mono text-xs" title={values.join(', ')}>
+      {values.join(', ')}
+    </code>
+  ) : (
+    <span className="text-sm text-muted-foreground">none</span>
+  )
+}
+
+function OpenInSection({ onReset }: { onReset: () => void }) {
+  const { data, update } = useSettings()
+  if (!data) return null
+  const s = data.settings.openIn
+  const rank = (id: string) => (s.order.includes(id) ? s.order.indexOf(id) : s.order.length + data.openers.findIndex((o) => o.id === id))
+  const apps = [...data.openers].sort((a, b) => rank(a.id) - rank(b.id))
+  const moveUp = (id: string) => {
+    const ids = apps.map((a) => a.id)
+    const i = ids.indexOf(id)
+    if (i > 0) [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]]
+    update({ openIn: { order: ids } })
+  }
+  return (
+    <Section title="Open in" onReset={onReset}>
+      <Row label="Read-only mode" hint="Turns Open in off everywhere, so AgentsDotSync never starts another app." machine={false} fileOnly={false}>
+        <Switch checked={s.readOnly} onCheckedChange={(v) => update({ openIn: { readOnly: v } })} />
+      </Row>
+      <div className="space-y-2 py-3">
+        <div className="flex items-center gap-1.5 text-sm font-medium">
+          Apps <Scope machine />
+        </div>
+        <p className="text-xs text-muted-foreground">Order and visibility in the Open in menu.</p>
+        <ul className="divide-y rounded-lg border">
+          {apps.map((a, i) => (
+            <li key={a.id} className="flex items-center gap-2 px-3 py-1.5 text-sm">
+              <span className="flex-1">{a.label}</span>
+              <span className="text-xs text-muted-foreground">{a.kind}</span>
+              <Button size="icon-xs" variant="ghost" aria-label={`Move ${a.label} up`} disabled={i === 0} onClick={() => moveUp(a.id)}>
+                <ArrowUp />
+              </Button>
+              <Switch
+                checked={!s.hidden.includes(a.id)}
+                aria-label={`Show ${a.label}`}
+                onCheckedChange={(v) => update({ openIn: { hidden: v ? s.hidden.filter((h) => h !== a.id) : [...s.hidden, a.id] } })}
+              />
+            </li>
+          ))}
+        </ul>
+      </div>
+      <Row label="Custom apps" hint={'Your own commands, e.g. a JetBrains IDE. Each has a label, kind, command and args with {path} or {dir}.'} machine fileOnly>
+        <FileValue values={s.custom.map((c) => c.label)} />
+      </Row>
+    </Section>
+  )
+}
+
+function ProfilesSection({ onReset }: { onReset: () => void }) {
+  const { data, update } = useSettings()
+  const { provider } = useProfile()
+  const qc = useQueryClient()
+  const { data: profiles = [] } = useQuery({ queryKey: ['profiles-all', provider, data?.settings.profiles], queryFn: () => api.allProfiles(provider) })
+  if (!data) return null
+  const s = data.settings.profiles
+  const save = (patch: Partial<Settings['profiles']>) => {
+    update({ profiles: patch })
+    setTimeout(() => qc.invalidateQueries({ queryKey: ['profiles'] }), 600)
+  }
+  return (
+    <Section title="Profiles" onReset={onReset}>
+      {profiles.map((p) => (
+        <div key={p.id} className="flex flex-wrap items-center gap-3 py-3 first:pt-0">
+          <div className="min-w-0 flex-1 basis-64">
+            <div className="text-sm font-medium">{p.id}</div>
+            <code className="block truncate font-mono text-xs text-muted-foreground">{p.root}</code>
+          </div>
+          <Input
+            className="h-8 w-40"
+            placeholder="Display name"
+            defaultValue={s.names[p.id] ?? ''}
+            onBlur={(e) => {
+              const v = e.target.value.trim().slice(0, 60)
+              const names = { ...s.names }
+              if (v) names[p.id] = v
+              else delete names[p.id]
+              if (JSON.stringify(names) !== JSON.stringify(s.names)) save({ names })
+            }}
+          />
+          <label className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Switch checked={!s.hidden.includes(p.id)} onCheckedChange={(v) => save({ hidden: v ? s.hidden.filter((h) => h !== p.id) : [...s.hidden, p.id] })} />
+            shown
+          </label>
+        </div>
+      ))}
+      <Row label="Extra profile folders" hint="Other Claude Code folders to show, e.g. a profile kept somewhere else." machine fileOnly>
+        <FileValue values={s.extraFolders} />
+      </Row>
+    </Section>
+  )
+}

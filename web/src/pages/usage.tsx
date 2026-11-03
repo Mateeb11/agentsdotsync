@@ -11,9 +11,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { api, type AccountView, type UsagePeriod, type UsageView } from '@/lib/api'
-import { formatDate, formatTokens, formatUSD, modelName, timeAgo, timeUntil } from '@/lib/format'
+import { clockOpts, formatDate, formatTokens, formatUSD, modelName, timeAgo, timeUntil } from '@/lib/format'
 import { useProfile } from '@/lib/profile-context'
 import { cn } from '@/lib/utils'
+import { useSetting } from '@/lib/settings'
 import { sessionPath } from '@/pages/sessions'
 
 const SERIES = ['var(--series-1)', 'var(--series-2)', 'var(--series-3)', 'var(--series-4)', 'var(--series-5)', 'var(--series-6)']
@@ -145,6 +146,7 @@ function statusPrompt(root: string) {
 export function Limits({ limits, account, compact = false }: { limits: UsageView['limits']; account: AccountView; compact?: boolean }) {
   const { profile } = useProfile()
   const [copied, setCopied] = useState(false)
+  const [planLimit] = useSetting('warnings', 'planLimit', 80)
   // Only Claude subscriptions have 5-hour and weekly limits; API keys and cloud platforms are billed per use.
   if (!account.hasPlanLimits && account.provider !== 'unknown') {
     return (
@@ -245,7 +247,7 @@ export function Limits({ limits, account, compact = false }: { limits: UsageView
           // A window whose reset time has passed has started over; the saved % is from before the reset.
           const reset = w.resetsAt !== null && w.resetsAt <= Date.now()
           const pct = reset ? 0 : (w.pct ?? 0)
-          const high = !reset && pct >= 80
+          const high = !reset && pct >= planLimit
           return (
             <div key={w.id} className="space-y-2">
               <div className="flex items-baseline justify-between gap-2">
@@ -268,7 +270,7 @@ export function Limits({ limits, account, compact = false }: { limits: UsageView
                 ) : w.resetsAt ? (
                   <>
                     resets {timeUntil(w.resetsAt)}
-                    <span>({new Date(w.resetsAt).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })})</span>
+                    <span>({new Date(w.resetsAt).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit', ...clockOpts() })})</span>
                   </>
                 ) : (
                   <span>No reset time</span>
@@ -285,7 +287,8 @@ export function Limits({ limits, account, compact = false }: { limits: UsageView
 // ---------- totals ----------
 
 function Periods({ data }: { data: UsageView }) {
-  const [p, setP] = useState<'today' | 'week' | 'month'>('today')
+  const [p, setP] = useSetting('ui', 'usagePeriod', 'today')
+  const [showCost] = useSetting('cost', 'show', true)
   const v: UsagePeriod = data[p]
   return (
     <section className="space-y-3">
@@ -299,15 +302,15 @@ function Periods({ data }: { data: UsageView }) {
         </Tabs>
         <span className="text-xs text-muted-foreground">Tokens include sub-agents. Prompts are what you typed.</span>
       </div>
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-        <Stat label="Estimated cost" value={formatUSD(v.tokens.costUSD)} note={v.tokens.unpriced ? `${v.tokens.unpriced} replies not priced` : 'at API list prices'} />
+      <div className={cn('grid gap-4 sm:grid-cols-2 lg:grid-cols-3', showCost ? 'xl:grid-cols-6' : 'xl:grid-cols-5')}>
+        {showCost && <Stat label="Estimated cost" value={formatUSD(v.tokens.costUSD)} note={v.tokens.unpriced ? `${v.tokens.unpriced} replies not priced` : 'at API list prices'} />}
         <Stat label="Prompts" value={v.prompts.toLocaleString()} />
         <Stat label="Sessions" value={String(v.sessions)} note="with activity" />
         <Stat label="Output tokens" value={formatTokens(v.tokens.output)} note={`${v.tokens.replies.toLocaleString()} replies`} />
         <Stat label="Input tokens" value={formatTokens(v.tokens.input + v.tokens.cacheRead + v.tokens.cacheWrite)} note={`${formatTokens(v.tokens.cacheRead)} read from cache`} />
         <Stat label="Most used model" value={modelName(v.topModel)} note="by output tokens" />
       </div>
-      <CostNote account={data.account} checked={data.pricesChecked} />
+      {showCost && <CostNote account={data.account} checked={data.pricesChecked} />}
     </section>
   )
 }
@@ -410,6 +413,7 @@ function Legend({ items }: { items: { label: string; color: string }[] }) {
 }
 
 function TokensChart({ data, colorOf }: { data: UsageView; colorOf: Map<string, string> }) {
+  const [showCost] = useSetting('cost', 'show', true)
   const models = data.models.map((m) => m.model)
   const items = data.daily.map((d) => ({
     key: d.date,
@@ -424,7 +428,7 @@ function TokensChart({ data, colorOf }: { data: UsageView; colorOf: Map<string, 
           </div>
         ))}
         {!Object.keys(d.output).length && <div>No replies</div>}
-        {d.costUSD > 0 && <div className="pt-0.5">Est. cost {formatUSD(d.costUSD)}</div>}
+        {showCost && d.costUSD > 0 && <div className="pt-0.5">Est. cost {formatUSD(d.costUSD)}</div>}
       </div>
     ),
   }))
@@ -437,6 +441,7 @@ function TokensChart({ data, colorOf }: { data: UsageView; colorOf: Map<string, 
 }
 
 function ModelTable({ data, colorOf }: { data: UsageView; colorOf: Map<string, string> }) {
+  const [showCost] = useSetting('cost', 'show', true)
   const total = data.models.reduce((n, m) => n + m.output, 0) || 1
   return (
     <ChartCard className="lg:col-span-2" title="Models" description="Last 30 days, by output tokens">
@@ -447,7 +452,7 @@ function ModelTable({ data, colorOf }: { data: UsageView; colorOf: Map<string, s
               <TableHead>Model</TableHead>
               <TableHead className="text-right">Output</TableHead>
               <TableHead className="text-right">Input + cache</TableHead>
-              <TableHead className="text-right">Est. cost</TableHead>
+              {showCost && <TableHead className="text-right">Est. cost</TableHead>}
               <TableHead className="text-right">Share</TableHead>
             </TableRow>
           </TableHeader>
@@ -462,7 +467,7 @@ function ModelTable({ data, colorOf }: { data: UsageView; colorOf: Map<string, s
                 </TableCell>
                 <TableCell className="text-right tabular-nums">{formatTokens(m.output)}</TableCell>
                 <TableCell className="text-right text-muted-foreground tabular-nums">{formatTokens(m.input + m.cacheRead + m.cacheWrite)}</TableCell>
-                <TableCell className="text-right tabular-nums">{m.unpriced && !m.costUSD ? '—' : formatUSD(m.costUSD)}</TableCell>
+                {showCost && <TableCell className="text-right tabular-nums">{m.unpriced && !m.costUSD ? '—' : formatUSD(m.costUSD)}</TableCell>}
                 <TableCell className="text-right tabular-nums">{Math.round((m.output / total) * 100)}%</TableCell>
               </TableRow>
             ))}
@@ -491,7 +496,7 @@ function PromptsChart({ data }: { data: UsageView }) {
 
 function HoursChart({ hours }: { hours: number[] }) {
   const peak = hours.some((n) => n > 0) ? hours.indexOf(Math.max(...hours)) : null
-  const label = (h: number) => new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: 'numeric' })
+  const label = (h: number) => new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: 'numeric', ...clockOpts() })
   const items = hours.map((n, h) => ({
     key: String(h),
     total: n,
@@ -506,8 +511,9 @@ function HoursChart({ hours }: { hours: number[] }) {
 }
 
 function TopSessions({ data }: { data: UsageView }) {
+  const [showCost] = useSetting('cost', 'show', true)
   return (
-    <ChartCard title="Heaviest sessions" description="Last 30 days, by output tokens, with estimated cost">
+    <ChartCard title="Heaviest sessions" description={`Last 30 days, by output tokens${showCost ? ', with estimated cost' : ''}`}>
       <ul className="divide-y">
         {data.topSessions.map((s) => (
           <li key={s.id}>
@@ -515,7 +521,7 @@ function TopSessions({ data }: { data: UsageView }) {
               <MessagesSquare className="size-4 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate text-sm">{s.title}</span>
               <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                {formatUSD(s.tokens.costUSD)} · {formatTokens(s.tokens.output)} out · {s.cwd?.split('/').filter(Boolean).pop()} · {s.lastAt ? shortDate(localDate(s.lastAt)) : ''}
+                {showCost && `${formatUSD(s.tokens.costUSD)} · `}{formatTokens(s.tokens.output)} out · {s.cwd?.split('/').filter(Boolean).pop()} · {s.lastAt ? shortDate(localDate(s.lastAt)) : ''}
               </span>
             </Link>
           </li>
@@ -551,6 +557,7 @@ function TopProjects({ data }: { data: UsageView }) {
 }
 
 function LongTerm({ data }: { data: UsageView }) {
+  const [showCost] = useSetting('cost', 'show', true)
   const lt = data.longTerm
   const total = useMemo(() => lt?.models.reduce((n, m) => n + m.output, 0) || 1, [lt])
   return (
@@ -568,7 +575,7 @@ function LongTerm({ data }: { data: UsageView }) {
         <div className="space-y-3">
           <p className="text-sm">
             Since {lt.firstSessionDate ? formatDate(Date.parse(lt.firstSessionDate)) : '—'}: {lt.totalSessions?.toLocaleString() ?? '—'} sessions,{' '}
-            {lt.totalMessages?.toLocaleString() ?? '—'} messages, about {formatUSD(lt.models.reduce((n, m) => n + m.costUSD, 0))} at API list prices.{' '}
+            {lt.totalMessages?.toLocaleString() ?? '—'} messages{showCost && `, about ${formatUSD(lt.models.reduce((n, m) => n + m.costUSD, 0))} at API list prices`}.{' '}
             <span className={cn('text-muted-foreground')}>Last updated {lt.lastComputed ?? 'never'}.</span>
           </p>
           <Table>
@@ -577,7 +584,7 @@ function LongTerm({ data }: { data: UsageView }) {
                 <TableHead>Model</TableHead>
                 <TableHead className="text-right">Output</TableHead>
                 <TableHead className="text-right">Input + cache</TableHead>
-                <TableHead className="text-right">Est. cost</TableHead>
+                {showCost && <TableHead className="text-right">Est. cost</TableHead>}
                 <TableHead className="text-right">Share</TableHead>
               </TableRow>
             </TableHeader>
@@ -587,13 +594,15 @@ function LongTerm({ data }: { data: UsageView }) {
                   <TableCell>{modelName(m.model)}</TableCell>
                   <TableCell className="text-right tabular-nums">{formatTokens(m.output)}</TableCell>
                   <TableCell className="text-right text-muted-foreground tabular-nums">{formatTokens(m.input + m.cacheRead + m.cacheWrite)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{m.unpriced ? '—' : formatUSD(m.costUSD)}</TableCell>
+                  {showCost && <TableCell className="text-right tabular-nums">{m.unpriced ? '—' : formatUSD(m.costUSD)}</TableCell>}
                   <TableCell className="text-right tabular-nums">{Math.round((m.output / total) * 100)}%</TableCell>
                 </TableRow>
               ))}
             </TableBody>
           </Table>
-          <p className="text-xs text-muted-foreground">Estimated the same way as above. Claude's totals don't say how long cache entries were kept, so all cache writes are priced as 5-minute writes.</p>
+          {showCost && (
+            <p className="text-xs text-muted-foreground">Estimated the same way as above. Claude's totals don't say how long cache entries were kept, so all cache writes are priced as 5-minute writes.</p>
+          )}
         </div>
       ) : (
         <p className="text-sm text-muted-foreground">

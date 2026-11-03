@@ -308,7 +308,56 @@ export interface Opener {
 }
 
 /** What to open: a path in the profile, a listed plan, a known project folder, or the profile folder. */
-export type OpenTarget = { scope: 'file'; value: string } | { scope: 'plan'; value: string } | { scope: 'project'; value: string } | { scope: 'root' }
+export type OpenTarget = { scope: 'file'; value: string } | { scope: 'plan'; value: string } | { scope: 'project'; value: string } | { scope: 'root' } | { scope: 'settings' }
+
+export interface CustomApp {
+  id: string
+  label: string
+  kind: 'files' | 'terminal' | 'editor'
+  command: string
+  args: string[]
+}
+
+export interface Settings {
+  version: number
+  ui: {
+    theme: 'system' | 'light' | 'dark'
+    lastProfile: string | null
+    messageOrder: 'newest' | 'oldest'
+    endedWindow: 24 | 48 | 72
+    showEmptyProjects: boolean
+    showDeletedPlans: boolean
+    usagePeriod: 'today' | 'week' | 'month'
+    plansFilter: 'all' | 'plan-mode' | 'memory' | 'project'
+    hideMissingFolders: boolean
+  }
+  general: { startPage: '/' | '/usage' | '/sessions' | '/skills' | '/plans'; openBrowser: boolean; port: number; clock: 'auto' | '12h' | '24h' }
+  sessions: { projectsOpen: boolean; previewRows: number; liveRefreshSeconds: number }
+  warnings: { contextNearLimit: number; planLimit: number; cleanupWarningDays: number; toolFailure: number }
+  cost: { show: boolean; adjustmentPercent: number }
+  openIn: { order: string[]; hidden: string[]; custom: CustomApp[]; readOnly: boolean }
+  profiles: { extraFolders: string[]; hidden: string[]; names: Record<string, string> }
+  privacy: { secretFilePatterns: string[]; secretTextPatterns: string[]; safeEnvNames: string[] }
+  dismissed: { attention: string[]; mcpServers: string[]; skills: string[] }
+}
+
+export type SettingsSection = Exclude<keyof Settings, 'version'>
+
+export interface SettingsResponse {
+  settings: Settings
+  defaults: Settings
+  file: string
+  fileOnly: string[]
+  machineOnly: string[]
+  openers: Opener[]
+}
+
+async function send<T>(url: string, method: string, body: unknown): Promise<T> {
+  const res = await fetch(url, { method, credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new ApiError(res.status, (data as { error?: string }).error ?? res.statusText)
+  return data as T
+}
 
 /** Trades the ?key=… from the terminal link for a cookie, then removes it from the address bar. */
 export async function startSession(): Promise<void> {
@@ -343,6 +392,11 @@ export const api = {
     ),
   memory: (provider: string, profile: string) => get<MemoryProject[]>(`/api/${provider}/${profile}/memory`),
   openers: () => get<Opener[]>('/api/openers'),
+  settings: () => get<SettingsResponse>('/api/settings'),
+  updateSettings: (patch: Partial<{ [S in SettingsSection]: Partial<Settings[S]> }>) => send<SettingsResponse>('/api/settings', 'PATCH', patch),
+  resetSettings: (sections: SettingsSection[]) => send<SettingsResponse>('/api/settings/reset', 'POST', { sections }),
+  reloadSettings: () => send<SettingsResponse>('/api/settings/reload', 'POST', {}),
+  allProfiles: (provider: string) => get<Profile[]>(`/api/${provider}/profiles?all=1`),
   usage: (provider: string, profile: string) => get<UsageView>(`/api/${provider}/${profile}/usage`),
   openIn: (provider: string, profile: string, app: string, target: OpenTarget) =>
     post<{ ok: true }>(`/api/${provider}/${profile}/open`, { app, ...target }),

@@ -13,6 +13,7 @@ import { api, type AppStateView, type UsageRow } from '@/lib/api'
 import { formatBytes, timeAgo } from '@/lib/format'
 import { useProfile } from '@/lib/profile-context'
 import { cn } from '@/lib/utils'
+import { useSetting } from '@/lib/settings'
 
 export function AppStatePage() {
   const { provider, profile } = useProfile()
@@ -105,7 +106,7 @@ function Stat({ icon, label, value, note }: { icon: ReactNode; label: string; va
 
 function Projects({ data }: { data: AppStateView }) {
   const [filter, setFilter] = useState('')
-  const [onlyExisting, setOnlyExisting] = useState(false)
+  const [onlyExisting, setOnlyExisting] = useSetting('ui', 'hideMissingFolders', false)
   const rows = useMemo(
     () => data.projects.filter((p) => (!onlyExisting || p.exists) && p.path.toLowerCase().includes(filter.toLowerCase())),
     [data, filter, onlyExisting],

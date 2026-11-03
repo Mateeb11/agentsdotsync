@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Brain, ClipboardList, FileX, FolderOpen, MessagesSquare } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { MarkdownDoc } from '@/components/markdown-doc'
 import { OpenInMenu } from '@/components/open-in-menu'
@@ -16,6 +16,7 @@ import { api, type Plan, type PlanKind } from '@/lib/api'
 import { formatBytes, formatDate, timeAgo } from '@/lib/format'
 import { useProfile } from '@/lib/profile-context'
 import { cn } from '@/lib/utils'
+import { useSetting } from '@/lib/settings'
 import { sessionPath } from '@/pages/sessions'
 
 const projectName = (p: string | null) => p?.split('/').filter(Boolean).pop() ?? 'Unknown project'
@@ -31,8 +32,8 @@ type Filter = 'all' | PlanKind
 export function PlansPage() {
   const { provider, profile } = useProfile()
   const [params, setParams] = useSearchParams()
-  const [filter, setFilter] = useState<Filter>('all')
-  const [showDeleted, setShowDeleted] = useState(false)
+  const [filter, setFilter] = useSetting('ui', 'plansFilter', 'all')
+  const [showDeleted, setShowDeleted] = useSetting('ui', 'showDeletedPlans', false)
   const { data = [], isLoading, error } = useQuery({
     queryKey: ['plans', provider, profile?.id],
     queryFn: () => api.plans(provider, profile!.id),

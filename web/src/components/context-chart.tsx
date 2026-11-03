@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Compaction, ContextPoint } from '@/lib/api'
-import { formatTokens } from '@/lib/format'
+import { clockOpts, formatTokens } from '@/lib/format'
 
 const H = 160
 const PAD = { top: 8, right: 8, bottom: 20, left: 44 }
 
-const time = (ms: number | null) => (ms ? new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '')
+const time = (ms: number | null) => (ms ? new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', ...clockOpts() }) : '')
 
 /**
  * Context size at each reply, as one line, with the window as a dashed ceiling and compactions as markers.

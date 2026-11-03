@@ -33,7 +33,8 @@ Profiles are detected automatically: `~/.claude`, any `~/.claude-<name>` folder,
 
 ## Privacy and safety
 
-- **Read-only.** The server has no routes that change files. Its own cache lives in `~/.cache/agentsdotsync`.
+- **Read-only for your agent folders.** The only file AgentsDotSync writes is its own settings file
+  (`~/.config/agentsdotsync/settings.json`, readable only by you); its cache lives in `~/.cache/agentsdotsync`.
 - **Secrets stay hidden.** Login files (`.credentials.json`, `*.key`, `.env`, …) are never opened. Values that
   look like keys or tokens, environment variables, MCP server env and headers, values after flags like
   `--api-key`, and account details are masked before anything reaches the browser. There is no "reveal" button.
@@ -42,6 +43,16 @@ Profiles are detected automatically: `~/.claude`, any `~/.claude-<name>` folder,
 - **Open in** only reveals or opens paths the tool already lists, and never runs a file.
 
 Masking catches things that *look* like secrets. A password typed as plain text in a prompt is shown as typed.
+
+## Settings
+
+The **Settings** page (bottom of the sidebar) and `~/.config/agentsdotsync/settings.json` hold your preferences: start page,
+clock, warning thresholds, cost display and a price adjustment, Open in apps and order, profile names and hidden profiles,
+extra secret patterns, and dismissed items. Choices you make while using the app (theme, message order, filters…) are
+remembered there too, so they survive other browsers.
+
+A few settings widen what the tool can do and can only be changed by editing the file: custom Open in commands, extra
+profile folders, and env names whose values may be shown. Press **Reload from file** on the Settings page after editing.
 
 ## Options
 

@@ -16,12 +16,12 @@ import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { api, type ContextInfo, type LiveSession, type ProjectGroup } from '@/lib/api'
-import { duration, formatBytes, formatCost, modelName, timeAgo } from '@/lib/format'
+import { duration, formatBytes, formatUSD, modelName, timeAgo } from '@/lib/format'
 import { useLive } from '@/lib/live'
 import { useProfile } from '@/lib/profile-context'
 import { cn } from '@/lib/utils'
+import { useSetting } from '@/lib/settings'
 
-const PREVIEW_ROWS = 5
 
 export const sessionPath = (dir: string, id: string) => `/sessions/${encodeURIComponent(dir)}/${id}`
 
@@ -39,7 +39,7 @@ export function SessionsPage() {
   const { data, isLoading, error } = useSessions()
   const { live, stateOf, isLoading: liveLoading } = useLive()
   const [filter, setFilter] = useState('')
-  const [showEmpty, setShowEmpty] = useState(false)
+  const [showEmpty, setShowEmpty] = useSetting('ui', 'showEmptyProjects', false)
 
   const withSessions = useMemo(() => (data ?? []).filter((g) => g.sessions.length), [data])
   const empty = useMemo(() => (data ?? []).filter((g) => !g.sessions.length), [data])
@@ -148,7 +148,7 @@ const HOUR = 60 * 60 * 1000
 
 /** Sessions not open on this machine whose last activity falls in the chosen window, newest first. */
 function EndedPanel({ groups, stateOf, loading }: { groups: ProjectGroup[]; stateOf: ReturnType<typeof useLive>['stateOf']; loading: boolean }) {
-  const [hours, setHours] = useState<(typeof ENDED_WINDOWS)[number]>(24)
+  const [hours, setHours] = useSetting('ui', 'endedWindow', 24)
   const ended = useMemo(() => {
     const since = Date.now() - hours * HOUR
     return groups
@@ -258,13 +258,16 @@ function LivePanel(props: { live: LiveSession[]; loading: boolean; sessionDirs: 
 }
 
 function ProjectCard({ group, stateOf, expanded }: { group: ProjectGroup; stateOf: ReturnType<typeof useLive>['stateOf']; expanded: boolean }) {
-  const [open, setOpen] = useState(false)
+  const [projectsOpen] = useSetting('sessions', 'projectsOpen', false)
+  const [previewRows] = useSetting('sessions', 'previewRows', 5)
+  const [showCost] = useSetting('cost', 'show', true)
+  const [open, setOpen] = useState(projectsOpen)
   // Closed by default; while filtering, every project with matches opens so results are visible.
   const isOpen = open || expanded
   const [showAll, setShowAll] = useState(false)
   const navigate = useNavigate()
   const name = group.path.split('/').filter(Boolean).pop() ?? group.path
-  const rows = showAll || expanded ? group.sessions : group.sessions.slice(0, PREVIEW_ROWS)
+  const rows = showAll || expanded ? group.sessions : group.sessions.slice(0, previewRows)
   return (
     <Collapsible open={isOpen} onOpenChange={setOpen}>
       <Card className="gap-0 py-0">
@@ -293,7 +296,7 @@ function ProjectCard({ group, stateOf, expanded }: { group: ProjectGroup; stateO
                 <TableHead className="text-right">Prompts</TableHead>
                 <TableHead>Context</TableHead>
                 <TableHead>Model</TableHead>
-                <TableHead className="text-right">Cost</TableHead>
+                {showCost && <TableHead className="text-right">Est. cost</TableHead>}
                 <TableHead className="text-right">Size</TableHead>
                 <TableHead className="pr-4">Sync</TableHead>
               </TableRow>
@@ -314,7 +317,7 @@ function ProjectCard({ group, stateOf, expanded }: { group: ProjectGroup; stateO
                     <ContextMeter context={s.context} compact />
                   </TableCell>
                   <TableCell className="text-muted-foreground">{modelName(s.model)}</TableCell>
-                  <TableCell className="text-right text-muted-foreground tabular-nums">{formatCost(s.costUSD)}</TableCell>
+                  {showCost && <TableCell className="text-right text-muted-foreground tabular-nums">{s.tokens.replies ? formatUSD(s.tokens.costUSD) : '—'}</TableCell>}
                   <TableCell className="text-right text-muted-foreground tabular-nums">{formatBytes(s.size)}</TableCell>
                   <TableCell className="pr-4">
                     <SyncBadge />
@@ -323,7 +326,7 @@ function ProjectCard({ group, stateOf, expanded }: { group: ProjectGroup; stateO
               ))}
             </TableBody>
           </Table>
-          {!expanded && group.sessions.length > PREVIEW_ROWS && (
+          {!expanded && group.sessions.length > previewRows && (
             <div className="border-t px-4 py-2">
               <Button variant="ghost" size="sm" onClick={() => setShowAll(!showAll)}>
                 {showAll ? 'Show fewer' : `Show all ${group.sessions.length}`}

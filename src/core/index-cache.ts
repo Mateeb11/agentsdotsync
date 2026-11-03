@@ -10,6 +10,13 @@ export function cacheDir(): string {
   return base
 }
 
+/** Where AgentsDotSync keeps its own settings (~/.config/agentsdotsync, %APPDATA%\agentsdotsync on Windows). */
+export function configDir(): string {
+  if (process.env.ADS_CONFIG_DIR) return process.env.ADS_CONFIG_DIR
+  if (process.platform === 'win32' && process.env.APPDATA) return path.join(process.env.APPDATA, 'agentsdotsync')
+  return path.join(process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), '.config'), 'agentsdotsync')
+}
+
 export function cacheFile(name: string, scope: string): string {
   const h = createHash('sha256').update(scope).digest('hex').slice(0, 12)
   return path.join(cacheDir(), `${name}-${h}.json`)

@@ -3,17 +3,17 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import type { ContextInfo } from '@/lib/api'
 import { formatTokens } from '@/lib/format'
 import { cn } from '@/lib/utils'
-
-/** Above this share of the window, Claude Code will soon compact the conversation automatically. */
-export const NEAR_LIMIT = 0.8
+import { useSetting } from '@/lib/settings'
 
 export const contextShare = (c: ContextInfo) => Math.min(1, c.tokens / c.window)
 
 /** "700K / 1M · 70%" with a thin bar; flags conversations close to the limit with an icon and words, not color alone. */
 export function ContextMeter({ context, compact = false, className }: { context: ContextInfo | null; compact?: boolean; className?: string }) {
+  // Above this share of the window (settings, default 80%), Claude Code will soon compact the conversation.
+  const [nearLimit] = useSetting('warnings', 'contextNearLimit', 80)
   if (!context) return <span className="text-xs text-muted-foreground">—</span>
   const share = contextShare(context)
-  const near = share >= NEAR_LIMIT
+  const near = share * 100 >= nearLimit
   return (
     <Tooltip>
       <TooltipTrigger render={<div className={cn('min-w-0 space-y-1', compact ? 'w-24' : 'w-full', className)} />}>

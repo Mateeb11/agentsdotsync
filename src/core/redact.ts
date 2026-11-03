@@ -25,12 +25,29 @@ const SECRET_TEXT: RegExp[] = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
 ]
 
+// From the user's settings: extra text patterns to mask, and env names whose values may be shown.
+let extraText: RegExp[] = []
+let safeEnv = new Set<string>()
+
+/** Applies the privacy settings. Built-in rules always stay on; these can only add masking (or unmask named env vars). */
+export function configureRedaction(opts: { textPatterns: string[]; safeEnvNames: string[] }) {
+  extraText = opts.textPatterns.flatMap((p) => {
+    try {
+      return [new RegExp(p, 'g')]
+    } catch {
+      return []
+    }
+  })
+  safeEnv = new Set(opts.safeEnvNames)
+}
+
 export function redactText(text: string): string {
   // A flag starts a word: "--api-key X" is masked, "Re-authenticate the" is not.
   let out = text.replace(/(^|\s)(--?[\w-]*(?:key|token|secret|password|passwd|auth|credential)[\w-]*)(=|\s+)(?!-)(\S+)/gi, `$1$2$3${MASK}`)
   for (const re of SECRET_TEXT) {
     out = out.replace(re, (m, bearer?: string) => (typeof bearer === 'string' && /^Bearer/i.test(bearer) ? bearer + MASK : MASK))
   }
+  for (const re of extraText) out = out.replace(re, MASK)
   return out
 }
 
@@ -52,7 +69,9 @@ export function redactJson(value: unknown, key = ''): unknown {
   if (key === 'args' && Array.isArray(value)) return redactArgs(value)
   if (key && MASK_VALUES.test(key) && value != null) {
     if (typeof value === 'object' && !Array.isArray(value)) {
-      return Object.fromEntries(Object.keys(value as object).map((k) => [k, MASK]))
+      return Object.fromEntries(
+        Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, key.toLowerCase() === 'env' && safeEnv.has(k) && typeof v === 'string' ? redactText(v) : MASK]),
+      )
     }
     return MASK
   }

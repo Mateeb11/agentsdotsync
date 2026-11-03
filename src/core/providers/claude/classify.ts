@@ -8,8 +8,21 @@ const SECRET_FILES = /(^|\/)(\.credentials\.json|[^/]+\.key|[^/]*\.env|\.env\.[\
 // The status line's usage cache: plan-limit percentages and reset times only (see usage.ts), not a secret.
 const USAGE_CACHE = /(^|\/)usage-cache\.env$/
 
+let extraSecretFiles: RegExp[] = []
+
+/** Extra secret file patterns from the user's settings, on top of the built-in ones. */
+export function configureSecretFiles(patterns: string[]) {
+  extraSecretFiles = patterns.flatMap((p) => {
+    try {
+      return [new RegExp(p)]
+    } catch {
+      return []
+    }
+  })
+}
+
 export function isSecretPath(rel: string): boolean {
-  return SECRET_FILES.test(rel) && !USAGE_CACHE.test(rel)
+  return (SECRET_FILES.test(rel) && !USAGE_CACHE.test(rel)) || extraSecretFiles.some((re) => re.test(rel))
 }
 
 const CONFIG_TOP = new Set([

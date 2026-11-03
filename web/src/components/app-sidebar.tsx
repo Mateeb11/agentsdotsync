@@ -1,4 +1,4 @@
-import { Braces, ClipboardList, FolderTree, Gauge, History, LayoutDashboard, MessagesSquare, SlidersHorizontal, Sparkles } from 'lucide-react'
+import { Braces, ClipboardList, FolderTree, Gauge, History, LayoutDashboard, MessagesSquare, Settings, SlidersHorizontal, Sparkles } from 'lucide-react'
 import { NavLink, useLocation } from 'react-router-dom'
 import { Logo } from '@/components/logo'
 import {
@@ -51,7 +51,17 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
       </SidebarContent>
-      <SidebarFooter className="px-4 py-3 text-xs text-muted-foreground">Read-only · nothing is changed</SidebarFooter>
+      <SidebarFooter className="gap-2 px-2 py-3">
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton isActive={pathname.startsWith('/settings')} render={<NavLink to="/settings" />}>
+              <Settings />
+              <span>Settings</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+        <p className="px-2 text-xs text-muted-foreground">Your agent folders are read-only here</p>
+      </SidebarFooter>
     </Sidebar>
   )
 }

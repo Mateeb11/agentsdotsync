@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import type { CustomApp } from './settings.js'
 
 export interface Opener {
   id: string
@@ -60,10 +61,38 @@ function defs(): OpenerDef[] {
 }
 
 let cached: OpenerDef[] | null = null
-const available = () => (cached ??= defs().filter((d) => d.available()))
+const detected = () => (cached ??= defs().filter((d) => d.available()))
 
-export function listOpeners(): Opener[] {
-  return available().map(({ id, label, kind }) => ({ id, label, kind }))
+export interface OpenInSettings {
+  order: string[]
+  hidden: string[]
+  custom: CustomApp[]
+  readOnly: boolean
+}
+
+const NO_SETTINGS: OpenInSettings = { order: [], hidden: [], custom: [], readOnly: false }
+
+/** Detected apps plus the user's custom ones, without hidden ones, preferred ones first. Empty in read-only mode. */
+function available(s: OpenInSettings): OpenerDef[] {
+  if (s.readOnly) return []
+  const custom: OpenerDef[] = s.custom.map((a) => ({
+    id: `custom-${a.id}`,
+    label: a.label,
+    kind: a.kind,
+    command: (target, dir) => [a.command, a.args.map((x) => x.replaceAll('{path}', target).replaceAll('{dir}', dir))],
+    available: () => true,
+  }))
+  const rank = (id: string) => (s.order.includes(id) ? s.order.indexOf(id) : s.order.length)
+  return [...detected(), ...custom].filter((d) => !s.hidden.includes(d.id)).sort((a, b) => rank(a.id) - rank(b.id))
+}
+
+export function listOpeners(s: OpenInSettings = NO_SETTINGS): Opener[] {
+  return available(s).map(({ id, label, kind }) => ({ id, label, kind }))
+}
+
+/** Every app that could be offered, hidden ones included, for the Settings page. */
+export function allOpeners(s: OpenInSettings = NO_SETTINGS): Opener[] {
+  return listOpeners({ ...s, hidden: [], readOnly: false })
 }
 
 export type Runner = (command: string, args: string[]) => Promise<void>
@@ -72,8 +101,9 @@ export type Runner = (command: string, args: string[]) => Promise<void>
 export const defaultRunner: Runner = (command, args) =>
   new Promise((resolve, reject) => execFile(command, args, (err) => (err ? reject(err) : resolve())))
 
-export async function openIn(openerId: string, target: string, run: Runner = defaultRunner): Promise<void> {
-  const def = available().find((d) => d.id === openerId)
+export async function openIn(openerId: string, target: string, run: Runner = defaultRunner, s: OpenInSettings = NO_SETTINGS): Promise<void> {
+  if (s.readOnly) throw new Error('Open in is turned off (read-only mode in settings)')
+  const def = available(s).find((d) => d.id === openerId)
   if (!def) throw new Error('Unknown app')
   const st = statSync(target, { throwIfNoEntry: false })
   if (!st) throw new Error('That file or folder no longer exists')

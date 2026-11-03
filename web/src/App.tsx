@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ThemeProvider } from 'next-themes'
-import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { useEffect, useRef } from 'react'
+import { BrowserRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { AppSidebar, NAV } from '@/components/app-sidebar'
 import { CommandSearch } from '@/components/command-search'
 import { ProfileSwitcher } from '@/components/profile-switcher'
@@ -10,6 +11,7 @@ import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { ApiError } from '@/lib/api'
 import { ProfileProvider, useProfile } from '@/lib/profile-context'
+import { SettingsProvider, useSettings } from '@/lib/settings'
 import { AppStatePage } from '@/pages/app-state'
 import { ConfigPage } from '@/pages/config'
 import { ExplorerPage } from '@/pages/explorer'
@@ -18,6 +20,7 @@ import { OverviewPage } from '@/pages/overview'
 import { PlansPage } from '@/pages/plans'
 import { SessionPage } from '@/pages/session'
 import { SessionsPage } from '@/pages/sessions'
+import { SettingsPage } from '@/pages/settings'
 import { SkillsPage } from '@/pages/skills'
 import { UsagePage } from '@/pages/usage'
 
@@ -27,7 +30,7 @@ const queryClient = new QueryClient({
 
 function Header() {
   const { pathname } = useLocation()
-  const title = NAV.find((n) => (n.to === '/' ? pathname === '/' : pathname.startsWith(n.to)))?.label ?? ''
+  const title = pathname.startsWith('/settings') ? 'Settings' : (NAV.find((n) => (n.to === '/' ? pathname === '/' : pathname.startsWith(n.to)))?.label ?? '')
   return (
     <header className="sticky top-0 z-10 flex h-14 items-center gap-3 border-b bg-background/80 px-4 backdrop-blur">
       <SidebarTrigger />
@@ -39,6 +42,20 @@ function Header() {
       </div>
     </header>
   )
+}
+
+/** Opening the app at "/" goes to the start page chosen in settings, once per visit. */
+function StartPage() {
+  const { settings } = useSettings()
+  const { pathname } = useLocation()
+  const navigate = useNavigate()
+  const done = useRef(false)
+  useEffect(() => {
+    if (!settings || done.current) return
+    done.current = true
+    if (pathname === '/' && settings.general.startPage !== '/') navigate(settings.general.startPage, { replace: true })
+  }, [settings, pathname, navigate])
+  return null
 }
 
 function Pages() {
@@ -64,6 +81,7 @@ function Pages() {
       <Route path="/config" element={<ConfigPage />} />
       <Route path="/app-state" element={<AppStatePage />} />
       <Route path="/explorer" element={<ExplorerPage />} />
+      <Route path="/settings" element={<SettingsPage />} />
       <Route path="/history" element={<HistoryPage />} />
     </Routes>
   )
@@ -75,17 +93,20 @@ export default function App() {
       <QueryClientProvider client={queryClient}>
         <TooltipProvider>
           <BrowserRouter>
-            <ProfileProvider>
-              <SidebarProvider>
-                <AppSidebar />
-                <SidebarInset>
-                  <Header />
-                  <main className="p-4">
-                    <Pages />
-                  </main>
-                </SidebarInset>
-              </SidebarProvider>
-            </ProfileProvider>
+            <SettingsProvider>
+              <StartPage />
+              <ProfileProvider>
+                <SidebarProvider>
+                  <AppSidebar />
+                  <SidebarInset>
+                    <Header />
+                    <main className="p-4">
+                      <Pages />
+                    </main>
+                  </SidebarInset>
+                </SidebarProvider>
+              </ProfileProvider>
+            </SettingsProvider>
           </BrowserRouter>
           <Toaster />
         </TooltipProvider>

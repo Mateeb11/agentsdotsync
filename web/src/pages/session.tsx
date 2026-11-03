@@ -17,10 +17,11 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { api, type SessionItem } from '@/lib/api'
-import { formatBytes, formatCost, formatDate, formatTokens, modelName } from '@/lib/format'
+import { formatBytes, formatDate, formatTokens, formatUSD, modelName } from '@/lib/format'
 import { useLive } from '@/lib/live'
 import { useProfile } from '@/lib/profile-context'
 import { cn } from '@/lib/utils'
+import { useSetting } from '@/lib/settings'
 
 const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 
@@ -29,7 +30,8 @@ export function SessionPage() {
   const { provider, profile } = useProfile()
   const { stateOf } = useLive()
   const [query, setQuery] = useState('')
-  const [order, setOrder] = useState<'newest' | 'oldest'>('newest')
+  const [order, setOrder] = useSetting('ui', 'messageOrder', 'newest')
+  const [showCost] = useSetting('cost', 'show', true)
   const { data, isLoading, error } = useQuery({
     queryKey: ['session', provider, profile?.id, dir, id],
     queryFn: () => api.session(provider, profile!.id, dir, id),
@@ -94,7 +96,7 @@ export function SessionPage() {
             <span>Last active {s.lastAt ? formatDate(s.lastAt) : '—'}</span>
             <span>{s.prompts} prompts · {s.replies} replies</span>
             <span>{modelName(s.model)}</span>
-            {s.costUSD != null && <span>{formatCost(s.costUSD)}</span>}
+            {showCost && s.tokens.replies > 0 && <span>{formatUSD(s.tokens.costUSD)} est.</span>}
             {s.gitBranch && s.gitBranch !== 'HEAD' && <span>Branch {s.gitBranch}</span>}
             <span>{formatBytes(s.size)}</span>
           </div>
