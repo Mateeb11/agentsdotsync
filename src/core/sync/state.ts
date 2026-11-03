@@ -56,3 +56,34 @@ export async function saveState(file: string, state: SyncState): Promise<void> {
   await writeFile(tmp, JSON.stringify(state), { mode: 0o600 })
   await rename(tmp, file)
 }
+
+// ---------- per folder ----------
+// <cacheDir>/sync-folder-<folderId>.json: this device's choices about the folder as a whole (not per profile).
+//   forgotten: devices this device no longer listens to. Their lists can't be edited from here (each list has one
+//   writer), so they are left in the folder but ignored for merges and for "Clean up old versions".
+
+export interface FolderState {
+  v: 1
+  deviceId: string
+  forgotten: Record<string, { name: string; at: string }>
+}
+
+export const folderStateFile = (cacheDir: string, folderId: string) => path.join(cacheDir, `sync-folder-${folderId}.json`)
+
+export async function loadFolderState(cacheDir: string, folderId: string, deviceId: string): Promise<FolderState> {
+  try {
+    const s = JSON.parse(await readFile(folderStateFile(cacheDir, folderId), 'utf8')) as FolderState
+    if (s?.v === 1 && s.deviceId === deviceId && s.forgotten && typeof s.forgotten === 'object') return s
+  } catch {
+    // none yet
+  }
+  return { v: 1, deviceId, forgotten: {} }
+}
+
+export async function saveFolderState(cacheDir: string, folderId: string, state: FolderState): Promise<void> {
+  const file = folderStateFile(cacheDir, folderId)
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
+  await writeFile(tmp, JSON.stringify(state), { mode: 0o600 })
+  await rename(tmp, file)
+}

@@ -44,6 +44,8 @@ export interface ScanOptions {
   hashCache?: Record<string, HashCacheEntry>
   /** Project folders whose real path the transcripts can't tell (written from another machine): name → $HOME path. */
   knownProjects?: Record<string, string>
+  /** Leave MCP servers' `env` and `headers` out of the .claude.json part (plain, unencrypted sync). */
+  stripMcpSecrets?: boolean
 }
 
 export interface ScanResult {
@@ -141,6 +143,7 @@ export async function scanProfile(profile: Profile, opts: ScanOptions): Promise<
   if (raw !== null && st) {
     try {
       appState = appStateSubset(JSON.parse(raw), opts.home)
+      if (opts.stripMcpSecrets) appState = stripMcpSecrets(appState)
     } catch {
       appState = null // being rewritten by Claude; next sync
     }
@@ -185,6 +188,41 @@ export function appStateSubset(json: unknown, home: string): AppStateSubset {
       if (Array.isArray(v.allowedTools) && v.allowedTools.length) entry.allowedTools = [...v.allowedTools]
       if (Object.keys(entry).length) out.projects[templateHome(p, home)] = entry
     }
+  }
+  return out
+}
+
+/** MCP server fields that may hold API keys: never uploaded in plain (unencrypted) mode. */
+export const MCP_SECRET_FIELDS = ['env', 'headers'] as const
+
+const stripServers = (servers: Record<string, unknown>): Record<string, unknown> => {
+  const out: Record<string, unknown> = {}
+  for (const [name, v] of Object.entries(servers)) {
+    if (!isObj(v)) {
+      out[name] = v
+      continue
+    }
+    const copy = { ...v }
+    for (const f of MCP_SECRET_FIELDS) delete copy[f]
+    out[name] = copy
+  }
+  return out
+}
+
+/** The subset without MCP servers' `env` / `headers` values. */
+export function stripMcpSecrets(s: AppStateSubset): AppStateSubset {
+  const projects: AppStateSubset['projects'] = {}
+  for (const [p, e] of Object.entries(s.projects)) projects[p] = { ...e, ...(e.mcpServers ? { mcpServers: stripServers(e.mcpServers) } : {}) }
+  return { mcpServers: stripServers(s.mcpServers), projects }
+}
+
+/** A server value to write locally, keeping this machine's own `env` / `headers` (plain mode never carries them). */
+export function keepLocalMcpSecrets(local: unknown, incoming: unknown): unknown {
+  if (!isObj(incoming)) return incoming
+  const out = { ...incoming }
+  for (const f of MCP_SECRET_FIELDS) {
+    delete out[f]
+    if (isObj(local) && local[f] !== undefined) out[f] = local[f]
   }
   return out
 }

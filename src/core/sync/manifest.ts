@@ -27,8 +27,13 @@ export interface ChunksEntry extends EntryBase {
   kind: 'chunks'
   /** Sealed chunks, in order. */
   chunks: string[]
-  /** The unfinished end, stored as a blob. (M7: an open session's tail lives in tails/ instead.) */
+  /** The unfinished end, stored as a blob. */
   tail?: string
+  /**
+   * Open session (M7): the unfinished end lives in tails/<deviceId>-<tailFile> instead of a blob, overwritten by
+   * that device while the session is open (see tails.ts). `size` / `sha256` are as of the list's last write.
+   */
+  tailFile?: string
 }
 export type FileEntry = BlobEntry | ChunksEntry
 
@@ -62,7 +67,8 @@ function validEntry(v: unknown): FileEntry | null {
   if (v.kind === 'blob' && typeof v.blob === 'string' && HEX64.test(v.blob)) return { kind: 'blob', blob: v.blob, ...base }
   if (v.kind === 'chunks' && Array.isArray(v.chunks) && v.chunks.length <= 100_000 && v.chunks.every((c) => typeof c === 'string' && HEX64.test(c))) {
     if (v.tail !== undefined && (typeof v.tail !== 'string' || !HEX64.test(v.tail))) return null
-    return { kind: 'chunks', chunks: v.chunks as string[], ...(v.tail ? { tail: v.tail as string } : {}), ...base }
+    if (v.tailFile !== undefined && (typeof v.tailFile !== 'string' || !HEX64.test(v.tailFile))) return null
+    return { kind: 'chunks', chunks: v.chunks as string[], ...(v.tail ? { tail: v.tail as string } : {}), ...(v.tailFile ? { tailFile: v.tailFile as string } : {}), ...base }
   }
   return null
 }
@@ -118,8 +124,37 @@ export interface DeviceLists {
   own: Uint8Array | null
 }
 
+export interface ReadListsOptions {
+  /** Device ids whose lists are left out entirely (devices this device forgot). */
+  ignore?: Set<string>
+  /** A second key to try when a list doesn't open with `key` (lists not yet rewritten after an encryption switch). */
+  altKey?: Key
+  /** Blob id translation applied to every entry (old → new ids during an encryption switch). */
+  mapIds?: Map<string, string>
+}
+
+/** Blob ids an entry refers to (chunks, then the tail blob). */
+export const entryIds = (e: FileEntry): string[] => (e.kind === 'blob' ? [e.blob] : [...e.chunks, ...(e.tail ? [e.tail] : [])])
+
+/** The entry with every blob id passed through `map` (ids not in it stay). */
+export function mapEntryIds(e: FileEntry, map: Map<string, string>): FileEntry {
+  const m = (id: string) => map.get(id) ?? id
+  if (e.kind === 'blob') return { ...e, blob: m(e.blob) }
+  return { ...e, chunks: e.chunks.map(m), ...(e.tail ? { tail: m(e.tail) } : {}) }
+}
+
+/** Opens a sealed list with `key`, falling back to `altKey`. */
+export function openList(bytes: Uint8Array, key: Key, altKey?: Key): Buffer {
+  try {
+    return openBlob(bytes, key)
+  } catch (e) {
+    if (altKey === undefined || !(e instanceof BlobError)) throw e
+    return openBlob(bytes, altKey)
+  }
+}
+
 /** Every device's list for a profile (this device's own list is returned as `own`, not in `lists`). */
-export async function readDeviceLists(storage: StorageAdapter, profile: string, key: Key, selfId: string): Promise<DeviceLists> {
+export async function readDeviceLists(storage: StorageAdapter, profile: string, key: Key, selfId: string, opts: ReadListsOptions = {}): Promise<DeviceLists> {
   const out: DeviceLists = { lists: [], errors: [], conflictedCopies: [], own: null }
   for (const f of await storage.list(devicesPrefix(profile))) {
     const base = f.name.slice(f.name.lastIndexOf('/') + 1)
@@ -130,6 +165,7 @@ export async function readDeviceLists(storage: StorageAdapter, profile: string, 
     const m = base.match(/^([a-z2-7]{10})\.json$/)
     if (!m) continue
     const id = m[1]!
+    if (opts.ignore?.has(id) && id !== selfId) continue
     try {
       const bytes = await storage.get(f.name)
       if (!bytes) continue
@@ -137,7 +173,9 @@ export async function readDeviceLists(storage: StorageAdapter, profile: string, 
         out.own = bytes
         continue
       }
-      out.lists.push(parseDeviceList(JSON.parse(openBlob(bytes, key).toString('utf8')), id))
+      const list = parseDeviceList(JSON.parse(openList(bytes, key, opts.altKey).toString('utf8')), id)
+      if (opts.mapIds?.size) for (const [n, e] of Object.entries(list.files)) list.files[n] = mapEntryIds(e, opts.mapIds)
+      out.lists.push(list)
     } catch (e) {
       const msg = e instanceof BlobError && e.code === 'needs-key' ? 'encrypted; unlock first' : e instanceof Error ? e.message : String(e)
       out.errors.push({ name: f.name, deviceId: id, error: msg })
@@ -217,7 +255,7 @@ export function entryBlobIds(content: Uint8Array, key: Key, chunked: boolean, ch
 
 /** Downloads a file's content (only chunks not in `cache`), joins and checks size + hash. */
 export async function fetchEntry(storage: StorageAdapter, profile: string, entry: FileEntry, key: Key, cache?: Map<string, Buffer>): Promise<Buffer> {
-  const ids = entry.kind === 'blob' ? [entry.blob] : [...entry.chunks, ...(entry.tail ? [entry.tail] : [])]
+  const ids = entryIds(entry)
   const parts: Buffer[] = []
   for (const id of ids) {
     let b = cache?.get(id)

@@ -18,6 +18,7 @@ import {
   type FileEntry,
   type Key,
   entryBlobIds,
+  entryIds,
   fetchEntry,
   knownBlobs,
   NotArrivedError,
@@ -27,9 +28,10 @@ import {
 } from './manifest.js'
 import { type ConflictOption, type RemoteVersion, type SkipReason, appStateChanges, decide, fileKind, mergeAppState, mergeHistory, mergeSession } from './merge.js'
 import { APPSTATE_NAME, fromLogical, sessionIdOf, templateHome, untemplateHome, withSessionId } from './paths.js'
-import { type AppStateSubset, type LocalFile, type ScanResult, appStatePath, appStateSubset, scanProfile, stableStringify } from './scan.js'
+import { type AppStateSubset, type LocalFile, type ScanResult, appStatePath, appStateSubset, keepLocalMcpSecrets, scanProfile, stableStringify, stripMcpSecrets } from './scan.js'
 import { type SyncState, loadState, saveState, stateFile } from './state.js'
 import type { StorageAdapter } from './storage.js'
+import { type TailThrottle, ownTails, removeStaleTails, storeLiveFile } from './tails.js'
 
 export interface ProfileContext {
   storage: StorageAdapter
@@ -45,6 +47,13 @@ export interface ProfileContext {
   chunkSize?: number
   /** Session ids open on this machine (default: live.ts). */
   liveIds?: (profile: Profile) => Promise<Set<string>>
+  /** Open sessions keep their unfinished end in tails/ instead of a blob (M7); throttles tail writes. */
+  tails?: TailThrottle
+  /** Device ids this device forgot: their lists are ignored. */
+  ignoreDevices?: Set<string>
+  /** During an encryption switch: key for lists not rewritten yet, and old → new blob ids. */
+  altKey?: Key
+  mapIds?: Map<string, string>
 }
 
 /** One file to write locally. Exactly one of bytes / entry. */
@@ -131,14 +140,14 @@ async function liveIdsFor(ctx: ProfileContext): Promise<Set<string> | undefined>
 }
 
 async function scanFor(ctx: ProfileContext, state: SyncState): Promise<ScanResult> {
-  return scanProfile(ctx.profile, { home: ctx.home, now: ctx.now(), liveIds: await liveIdsFor(ctx), hashCache: state.hashCache, knownProjects: state.projectDirs })
+  return scanProfile(ctx.profile, { home: ctx.home, now: ctx.now(), liveIds: await liveIdsFor(ctx), hashCache: state.hashCache, knownProjects: state.projectDirs, stripMcpSecrets: ctx.key === null })
 }
 
 export async function previewProfile(ctx: ProfileContext): Promise<ProfilePlan> {
   const file = stateFile(ctx.cacheDir, ctx.folderId, ctx.cloud)
   const state = await loadState(file, ctx.device.id)
   const scan = await scanFor(ctx, state)
-  const lists = await readDeviceLists(ctx.storage, ctx.cloud, ctx.key, ctx.device.id)
+  const lists = await readDeviceLists(ctx.storage, ctx.cloud, ctx.key, ctx.device.id, { ignore: ctx.ignoreDevices, altKey: ctx.altKey, mapIds: ctx.mapIds })
   const remotes = remoteVersions(lists)
   const plan: ProfilePlan = {
     ctx,
@@ -197,7 +206,7 @@ export async function previewProfile(ctx: ProfileContext): Promise<ProfilePlan> 
       const item: ChangeItem = { profile: P, name, size: d.from.entry.size, from: d.from.device, ...(local && kind === 'transcript' ? { kind: 'fast-forward' as const } : !local && state.base[name] ? { kind: 'restore' as const } : {}) }
       if (isApp) {
         // no .claude.json subset here yet: add the other device's keys
-        const next = parseRemoteAppState(await fetchEntry(ctx.storage, P, d.from.entry, ctx.key, plan.cache).catch(() => null), ctx.home)
+        const next = parseRemoteAppState(await fetchEntry(ctx.storage, P, d.from.entry, ctx.key, plan.cache).catch(() => null), ctx.home, ctx.key === null)
         if (!next) skip(name, 'not-arrived', d.from)
         else plan.actions.push({ op: 'merge', item: { ...item, kind: 'appstate' }, writes: [], appState: { next, expectSha: '' } })
         continue
@@ -233,7 +242,7 @@ export async function previewProfile(ctx: ProfileContext): Promise<ProfilePlan> 
     if (d.kind === 'appstate') {
       let acc = JSON.parse(localBytes.toString('utf8')) as AppStateSubset
       for (const { r, bytes } of remoteBytes) {
-        const remote = parseRemoteAppState(bytes, ctx.home)
+        const remote = parseRemoteAppState(bytes, ctx.home, ctx.key === null)
         if (remote) acc = mergeAppState(state.appStateBase, acc, remote, local!.mtimeMs, r.entry.mtimeMs)
       }
       const next = Buffer.from(stableStringify(acc), 'utf8')
@@ -302,12 +311,12 @@ export async function previewProfile(ctx: ProfileContext): Promise<ProfilePlan> 
   return plan
 }
 
-const entryIds = (e: FileEntry) => (e.kind === 'blob' ? [e.blob] : [...e.chunks, ...(e.tail ? [e.tail] : [])])
 
-function parseRemoteAppState(bytes: Buffer | null, home: string): AppStateSubset | null {
+function parseRemoteAppState(bytes: Buffer | null, home: string, plain: boolean): AppStateSubset | null {
   if (!bytes) return null
   try {
-    return appStateSubset(JSON.parse(bytes.toString('utf8')), home)
+    const s = appStateSubset(JSON.parse(bytes.toString('utf8')), home)
+    return plain ? stripMcpSecrets(s) : s
   } catch {
     return null
   }
@@ -353,6 +362,16 @@ async function backup(file: string, dest: string): Promise<boolean> {
 async function localSha(file: string): Promise<string | null> {
   const b = await readFile(file).catch(() => null)
   return b ? sha256(b) : null
+}
+
+function getPath(obj: Record<string, unknown>, keyPath: string[], home: string): unknown {
+  const parts = keyPath[0] === 'projects' ? ['projects', untemplateHome(keyPath[1]!, home), ...keyPath.slice(2)] : keyPath
+  let cur: unknown = obj
+  for (const k of parts) {
+    if (!cur || typeof cur !== 'object' || Array.isArray(cur)) return undefined
+    cur = (cur as Record<string, unknown>)[k]
+  }
+  return cur
 }
 
 function setPath(obj: Record<string, unknown>, keyPath: string[], value: unknown, home: string) {
@@ -428,14 +447,19 @@ export async function applyProfile(plan: ProfilePlan, resolutions: Record<string
           continue
         }
       }
-      const current = appStateSubset(obj, ctx.home)
+      const plain = ctx.key === null
+      const current = plain ? stripMcpSecrets(appStateSubset(obj, ctx.home)) : appStateSubset(obj, ctx.home)
       if (a.appState.expectSha && sha256(stableStringify(current)) !== a.appState.expectSha) {
         hold(a.item.name, 'changed-since-preview', a.item.from)
         continue
       }
       const changes = appStateChanges(current, a.appState.next)
       if (!changes.length) continue
-      for (const c of changes) setPath(obj, c.path, c.value, ctx.home)
+      for (const c of changes) {
+        // plain mode carries no env / headers: a server written here keeps this machine's own
+        const isServer = (c.path[0] === 'mcpServers' && c.path.length === 2) || (c.path[2] === 'mcpServers' && c.path.length === 4)
+        setPath(obj, c.path, plain && isServer ? keepLocalMcpSecrets(getPath(obj, c.path, ctx.home), c.value) : c.value, ctx.home)
+      }
       if (await backup(file, path.join(backupRoot, '.claude.json'))) result.backups.push(path.join(backupRoot, '.claude.json'))
       await writeAtomic(file, Buffer.from(JSON.stringify(obj, null, 2) + '\n', 'utf8'))
       result.written.push('.claude.json')
@@ -466,19 +490,31 @@ export async function applyProfile(plan: ProfilePlan, resolutions: Record<string
   const known = await knownBlobs(ctx.storage, P)
   const files: Record<string, FileEntry> = {}
   const inUse: string[] = []
+  const liveTails = new Set<string>()
+  const haveTails = ctx.tails ? await ownTails(ctx.storage, P, ctx.device.id) : new Map<string, string>()
   for (const f of scan.files.values()) {
     let entry = state.entries[f.name]
-    if (!entry || entry.sha256 !== f.sha256 || !entryIds(entry).every((id) => known.has(id))) {
+    const live = !!ctx.tails && f.inUse && f.chunked
+    const isLive = entry?.kind === 'chunks' && !!entry.tailFile && haveTails.has(entry.tailFile)
+    if (!entry || entry.sha256 !== f.sha256 || !entryIds(entry).every((id) => known.has(id)) || live !== isLive) {
       const bytes = await f.read().catch(() => null)
       if (!bytes || sha256(bytes) !== f.sha256) continue // changed while syncing: next time
       const before = known.size
-      entry = await storeFile(ctx.storage, P, bytes, { mtimeMs: f.mtimeMs, exec: f.exec, chunked: f.chunked }, ctx.key, known, ctx.chunkSize ?? CHUNK_SIZE)
+      if (live) {
+        entry = await storeLiveFile(ctx.storage, P, f.name, bytes, { mtimeMs: f.mtimeMs, exec: f.exec }, ctx.device, ctx.key, known, ctx.now(), ctx.chunkSize ?? CHUNK_SIZE)
+        ctx.tails!.mark(`${ctx.folderId}:${P}:${f.name}`, f.sha256)
+      } else {
+        entry = await storeFile(ctx.storage, P, bytes, { mtimeMs: f.mtimeMs, exec: f.exec, chunked: f.chunked }, ctx.key, known, ctx.chunkSize ?? CHUNK_SIZE)
+      }
       if (known.size > before) result.uploaded++
     }
+    if (entry.kind === 'chunks' && entry.tailFile) liveTails.add(entry.tailFile)
     files[f.name] = { ...entry, mtimeMs: Math.round(f.mtimeMs) }
     if (f.inUse) inUse.push(f.name)
   }
   const listBytes = await writeDeviceList(ctx.storage, P, { v: 1, device: ctx.device, updatedAt: new Date(ctx.now()).toISOString(), files, inUse }, ctx.key)
+  // sessions that ended are stored as blobs now: their tail files go
+  await removeStaleTails(ctx.storage, P, ctx.device.id, liveTails)
 
   // local state: advance base and seen for everything not held back
   for (const [name, f] of scan.files) if (!held.has(name)) state.base[name] = f.sha256

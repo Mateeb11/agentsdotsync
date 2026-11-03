@@ -17,7 +17,25 @@ export interface SyncMeta {
   createdAt: string
   /** Device id that set the folder up. */
   createdBy: string
-  migrating?: { to: 'encrypted' | 'plain'; by: string; startedAt: string }
+  migrating?: Migrating
+}
+
+/**
+ * An encryption switch in progress (see migrate.ts). `copying`: the switching device rewrites every blob in the new
+ * form and other devices pause. `following`: the copy is done and `encrypted` already names the new form; other
+ * devices rewrite their own lists from the mapping on their next sync, then the old blobs are deleted.
+ */
+export interface Migrating {
+  to: 'encrypted' | 'plain'
+  by: string
+  startedAt: string
+  byName?: string
+  phase?: 'copying' | 'following'
+  /** keyCheck of the new data key (switching to encrypted). */
+  keyCheck?: string
+  /** Blobs rewritten so far / to rewrite. */
+  done?: number
+  total?: number
 }
 
 export class MetaError extends Error {}
