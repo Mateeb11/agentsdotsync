@@ -1,5 +1,6 @@
-// Thin HTTP layer over core/. Agent folders are read-only: the only routes that write are the settings routes, and
-// they can only write AgentsDotSync's own settings file.
+// Thin HTTP layer over core/. Agent folders are read-only here, except for "Sync now" (cloud-routes.ts), which writes
+// only after a preview, backs up every file it changes and never deletes anything. The settings routes only write
+// AgentsDotSync's own settings file.
 
 import { serve } from '@hono/node-server'
 import { serveStatic } from '@hono/node-server/serve-static'
@@ -20,6 +21,7 @@ import { configureSecretFiles } from '../core/providers/claude/classify.js'
 import { configureRedaction } from '../core/redact.js'
 import { detectCloudFolders } from '../core/sync/folders.js'
 import { ROOT_NAME } from '../core/sync/folder-storage.js'
+import { registerCloudRoutes, type SyncOptions } from './cloud-routes.js'
 import { DEFAULTS, DETECTED_FOLDER_ONLY, FILE_ONLY, forgetSettings, loadSettings, MACHINE_ONLY, resetSettings, settingsFile, SettingsError, updateSettings, type Settings } from '../core/settings.js'
 
 registerProvider(claudeProvider)
@@ -35,6 +37,8 @@ export interface ServerOptions {
   runner?: Runner
   /** Home folder searched for cloud folders (Google Drive, Dropbox…); replaced in tests. */
   home?: string
+  /** Cloud sync engine options (key store, cache folder, storage); replaced in tests. */
+  sync?: SyncOptions
 }
 
 // Cookies are shared by every port on a host, so each port gets its own name (two instances can run side by side).
@@ -270,6 +274,17 @@ export function createApp(opts: ServerOptions & { key: string }) {
       current: { mode, folder, detected: folders.some((f) => f.path === folder), hasData: hasData(folder) },
       rootName: ROOT_NAME,
     })
+  })
+
+  registerCloudRoutes(app, {
+    settings: () => settings,
+    setSettings: (s) => (settings = s),
+    profiles: async () => {
+      const provider = getProvider('claude')
+      return provider ? profilesFor(provider, false) : []
+    },
+    home: opts.home,
+    sync: opts.sync,
   })
 
   // Re-read the file, e.g. after editing file-only settings by hand.
