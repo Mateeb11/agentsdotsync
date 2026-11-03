@@ -113,7 +113,7 @@ function SkillDetail({ skill }: { skill: Skill }) {
               className={cn('gap-1.5', !skill.isSymlink && 'ml-auto')}
               render={<Link to={`/explorer?path=${encodeURIComponent(`${skill.relPath}/SKILL.md`)}`} />}
             >
-              <FolderTree className="size-4" /> Open in Explorer
+              <FolderTree className="size-4" /> Explorer
             </Button>
           )}
         </div>
@@ -143,7 +143,7 @@ function SkillDetail({ skill }: { skill: Skill }) {
                   </li>
                 ))}
               </ul>
-              <p className="mt-2 text-xs text-muted-foreground">Use Open in Explorer above to view all the files.</p>
+              <p className="mt-2 text-xs text-muted-foreground">Use the Explorer button above to view all the files.</p>
             </div>
           )}
         </CardContent>
