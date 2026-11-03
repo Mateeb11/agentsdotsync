@@ -68,11 +68,14 @@ const pct = (n: number, total: number) => `${Math.round((n / total) * 100)}%`
 export function AccountCard({ account }: { account: AccountView }) {
   const v = account.via30d
   const total = v.anthropic + v.vertex + v.other
+  // Leave out anything that rounds to 0% (e.g. a couple of moved sessions) rather than show "0% Google Vertex AI".
   const parts = [
-    v.anthropic && `${pct(v.anthropic, total)} Anthropic`,
-    v.vertex && `${pct(v.vertex, total)} Google Vertex AI`,
-    v.other && `${pct(v.other, total)} other`,
-  ].filter(Boolean)
+    [v.anthropic, 'Anthropic'],
+    [v.vertex, 'Google Vertex AI'],
+    [v.other, 'other'],
+  ]
+    .filter(([n]) => Math.round(((n as number) / total) * 100) > 0)
+    .map(([n, label]) => `${pct(n as number, total)} ${label}`)
   return (
     <Card className="gap-0 py-4">
       <CardContent className="grid gap-4 text-sm sm:grid-cols-3">
