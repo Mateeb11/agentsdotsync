@@ -320,7 +320,7 @@ function ProjectCard({ group, stateOf, expanded }: { group: ProjectGroup; stateO
                   {showCost && <TableCell className="text-right text-muted-foreground tabular-nums">{s.tokens.replies ? formatUSD(s.tokens.costUSD) : '—'}</TableCell>}
                   <TableCell className="text-right text-muted-foreground tabular-nums">{formatBytes(s.size)}</TableCell>
                   <TableCell className="pr-4">
-                    <SyncBadge />
+                    <SyncBadge sessionId={s.id} />
                   </TableCell>
                 </TableRow>
               ))}

@@ -1,7 +1,9 @@
-import { CloudOff } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { Cloud, CloudOff, CloudUpload, Lock, Swords } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import type { LiveStatus } from '@/lib/api'
+import { api, type LiveStatus, type SessionSyncState } from '@/lib/api'
+import { useProfile } from '@/lib/profile-context'
 import { cn } from '@/lib/utils'
 
 export type SessionState = LiveStatus | 'ended'
@@ -26,15 +28,53 @@ export function LiveBadge({ state, className }: { state: SessionState; className
   )
 }
 
-/** Phase 2 fills this in; until then every session lives only on this machine. */
-export function SyncBadge() {
+const SYNC: Record<SessionSyncState['state'], { label: string; hint: (device?: string) => string; icon: typeof Cloud; className: string }> = {
+  synced: { label: 'Synced', hint: () => 'In the cloud folder as of the last sync from this computer.', icon: Cloud, className: 'text-primary border-primary/30' },
+  waiting: {
+    label: 'Waiting',
+    hint: () => 'Has changes that are not in the cloud folder yet, or is open here (it syncs once it has ended). Preview on the Sync page.',
+    icon: CloudUpload,
+    className: 'text-muted-foreground',
+  },
+  'in-use': { label: 'In use', hint: (d) => `Open on ${d ?? 'another device'}. It comes over once it has ended there.`, icon: Lock, className: 'text-muted-foreground' },
+  conflict: {
+    label: 'Conflict',
+    hint: () => 'Continued on more than one device. Sync keeps both copies; see the Sync page.',
+    icon: Swords,
+    className: 'text-[var(--status-idle)] border-[color-mix(in_oklch,var(--status-idle)_35%,transparent)]',
+  },
+}
+
+/** This profile's session sync states (from the last sync and the last preview); empty when sync isn't set up. */
+function useSyncSessions() {
+  const { profile } = useProfile()
+  return useQuery({ queryKey: ['sync-sessions', profile?.id], queryFn: () => api.syncSessions(profile!.id), enabled: !!profile, staleTime: 15_000 })
+}
+
+/** Sync state of a session once cloud sync is set up; "Local only" otherwise or when it has never been synced. */
+export function SyncBadge({ sessionId }: { sessionId?: string }) {
+  const { data } = useSyncSessions()
+  const state = sessionId && data?.setUp ? data.sessions[sessionId] : undefined
+  if (state) {
+    const s = SYNC[state.state]
+    const Icon = s.icon
+    return (
+      <Tooltip>
+        <TooltipTrigger render={<Badge variant="outline" className={cn('gap-1 font-normal', s.className)} />}>
+          <Icon className="size-3" />
+          {state.state === 'in-use' && state.device ? `In use on ${state.device}` : s.label}
+        </TooltipTrigger>
+        <TooltipContent>{s.hint(state.device)}</TooltipContent>
+      </Tooltip>
+    )
+  }
   return (
     <Tooltip>
       <TooltipTrigger render={<Badge variant="outline" className="gap-1 font-normal text-muted-foreground" />}>
         <CloudOff className="size-3" />
         Local only
       </TooltipTrigger>
-      <TooltipContent>Cloud sync arrives in Phase 2.</TooltipContent>
+      <TooltipContent>{data?.setUp ? 'Not synced yet. Preview and sync on the Sync page.' : 'Only on this computer. Set up cloud sync in Settings → Cloud.'}</TooltipContent>
     </Tooltip>
   )
 }

@@ -88,7 +88,7 @@ export function SessionPage() {
               <p className="truncate text-sm text-muted-foreground">{projectPath || s.projectDir}</p>
             </div>
             <LiveBadge state={stateOf(s.id)} />
-            <SyncBadge />
+            <SyncBadge sessionId={s.id} />
             {s.cwd && <OpenInMenu target={{ scope: 'project', value: s.cwd }} path={s.cwd} />}
           </div>
           <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-muted-foreground">

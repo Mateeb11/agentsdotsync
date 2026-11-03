@@ -1,4 +1,4 @@
-import { Braces, ClipboardList, FolderTree, Gauge, History, LayoutDashboard, MessagesSquare, Settings, SlidersHorizontal, Sparkles } from 'lucide-react'
+import { Braces, ClipboardList, FolderTree, Gauge, History, LayoutDashboard, MessagesSquare, RefreshCw, Settings, SlidersHorizontal, Sparkles } from 'lucide-react'
 import { NavLink, useLocation } from 'react-router-dom'
 import { Logo } from '@/components/logo'
 import {
@@ -17,6 +17,7 @@ export const NAV = [
   { to: '/', label: 'Overview', icon: LayoutDashboard },
   { to: '/usage', label: 'Usage', icon: Gauge },
   { to: '/sessions', label: 'Sessions', icon: MessagesSquare },
+  { to: '/sync', label: 'Sync', icon: RefreshCw },
   { to: '/skills', label: 'Skills', icon: Sparkles },
   { to: '/plans', label: 'Plans', icon: ClipboardList },
   { to: '/config', label: 'Config', icon: SlidersHorizontal },
@@ -60,7 +61,7 @@ export function AppSidebar() {
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
-        <p className="px-2 text-xs text-muted-foreground">Your agent folders are read-only here</p>
+        <p className="px-2 text-xs text-muted-foreground">Read-only, except when you sync</p>
       </SidebarFooter>
     </Sidebar>
   )

@@ -22,6 +22,7 @@ import { SessionPage } from '@/pages/session'
 import { SessionsPage } from '@/pages/sessions'
 import { SettingsPage } from '@/pages/settings'
 import { SkillsPage } from '@/pages/skills'
+import { SyncPage } from '@/pages/sync'
 import { UsagePage } from '@/pages/usage'
 
 const queryClient = new QueryClient({
@@ -76,6 +77,7 @@ function Pages() {
       <Route path="/usage" element={<UsagePage />} />
       <Route path="/sessions" element={<SessionsPage />} />
       <Route path="/sessions/:dir/:id" element={<SessionPage />} />
+      <Route path="/sync" element={<SyncPage />} />
       <Route path="/skills" element={<SkillsPage />} />
       <Route path="/plans" element={<PlansPage />} />
       <Route path="/config" element={<ConfigPage />} />

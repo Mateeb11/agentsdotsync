@@ -1,0 +1,503 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  AlertTriangle,
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  ChevronRight,
+  CircleSlash,
+  Cloud,
+  Copy,
+  FileWarning,
+  GitMerge,
+  Laptop,
+  Lock,
+  LockOpen,
+  RefreshCw,
+  Settings2,
+  ShieldCheck,
+  Swords,
+  type LucideIcon,
+} from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
+import { toast } from 'sonner'
+import { useCloudStatus } from '@/components/cloud-keys'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { Skeleton } from '@/components/ui/skeleton'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { api, type ConflictOption, type SkipReason, type SyncChange, type SyncConflict, type SyncPreview, type SyncSkipped } from '@/lib/api'
+import { formatBytes, formatDate, timeAgo } from '@/lib/format'
+import { cn } from '@/lib/utils'
+
+export function SyncPage() {
+  const { data, isLoading } = useCloudStatus()
+  if (isLoading) return <Skeleton className="mx-auto h-40 max-w-4xl" />
+  const st = data?.status
+  if (!st || !st.setUp || !st.unlocked || st.error) {
+    const [title, text] = !st
+      ? ['Sync is not set up', 'Choose a cloud folder (Google Drive, Dropbox, OneDrive or iCloud Drive) and set up sync in Settings → Cloud.']
+      : st.error
+        ? ["Can't read the cloud folder", st.error]
+        : !st.setUp
+          ? ['Sync is not set up yet', 'The cloud folder is chosen. Finish setting up sync (encryption and recovery key) in Settings → Cloud.']
+          : ['Sync is locked on this computer', 'This folder is encrypted. Enter the passphrase or recovery key in Settings → Cloud.']
+    return (
+      <div className="mx-auto max-w-4xl">
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              {st?.setUp && !st.unlocked ? <Lock className="size-4 text-primary" /> : <Cloud className="size-4 text-primary" />} {title}
+            </CardTitle>
+            <CardDescription>{text}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Button size="sm" render={<Link to="/settings#cloud" />} nativeButton={false}>
+              <Settings2 /> Settings → Cloud
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+    )
+  }
+  return <SyncReady />
+}
+
+function SyncReady() {
+  const { data } = useCloudStatus()
+  const st = data!.status!
+  const qc = useQueryClient()
+  const [preview, setPreview] = useState<SyncPreview | null>(null)
+  const [choices, setChoices] = useState<Record<string, string>>({})
+  const [busy, setBusy] = useState<'preview' | 'apply' | null>(null)
+  const devices = useQuery({ queryKey: ['sync-devices'], queryFn: api.syncDevices })
+
+  const runPreview = async () => {
+    setBusy('preview')
+    try {
+      const p = await api.syncPreview()
+      setPreview(p)
+      setChoices(Object.fromEntries(p.conflicts.map((c) => [c.id, c.selected])))
+      qc.invalidateQueries({ queryKey: ['sync-sessions'] })
+    } catch (e) {
+      toast.error((e as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
+  const apply = async () => {
+    if (!preview) return
+    setBusy('apply')
+    try {
+      const r = await api.syncApply(preview.id, choices)
+      const written = r.profiles.reduce((n, p) => n + p.written.length, 0)
+      const uploaded = r.profiles.reduce((n, p) => n + p.uploaded, 0)
+      const left = r.profiles.reduce((n, p) => n + p.skipped.length + p.conflictsLeft.length, 0)
+      toast.success(`Synced: ${uploaded} uploaded, ${written} written here${left ? `, ${left} left for later` : ''}`, {
+        description: r.backupDir ? `Backups of changed files: ${r.backupDir}` : 'No local file was changed, so no backup was needed.',
+        duration: 10_000,
+      })
+      setPreview(null)
+      for (const k of ['cloud-status', 'sync-devices', 'sync-sessions', 'sessions', 'settings']) qc.invalidateQueries({ queryKey: [k] })
+    } catch (e) {
+      toast.error((e as Error).message)
+      if ((e as { status?: number }).status === 409) setPreview(null)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const lastSync = Object.entries(st.lastSync)
+  const changes = preview ? preview.uploads.length + preview.downloads.length + preview.updates.length + preview.merges.length + preview.conflicts.length : 0
+
+  return (
+    <div className="mx-auto max-w-4xl space-y-6">
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex flex-wrap items-center gap-2 text-base">
+            Cloud folder
+            {st.encrypted ? (
+              <Badge className="gap-1">
+                <ShieldCheck className="size-3" /> Encrypted
+              </Badge>
+            ) : (
+              <Badge variant="secondary" className="gap-1">
+                <LockOpen className="size-3" /> Not encrypted
+              </Badge>
+            )}
+          </CardTitle>
+          <CardDescription className="min-w-0">
+            <code className="block truncate font-mono text-xs" title={st.folder}>
+              {st.folder}
+            </code>
+          </CardDescription>
+          <CardAction>
+            <Button size="sm" variant="ghost" className="text-muted-foreground" render={<Link to="/settings#cloud" />} nativeButton={false}>
+              <Settings2 /> Settings
+            </Button>
+          </CardAction>
+        </CardHeader>
+        <CardContent className="space-y-3 text-sm">
+          <div className="flex flex-wrap gap-x-6 gap-y-1 text-muted-foreground">
+            <span>
+              This device: <span className="text-foreground">{st.device.name}</span>
+            </span>
+            {lastSync.length === 0 ? (
+              <span>Never synced from this computer</span>
+            ) : (
+              lastSync.map(([profile, at]) => (
+                <span key={profile} title={formatDate(Date.parse(at))}>
+                  Last sync{lastSync.length > 1 ? ` (${profile})` : ''}: <span className="text-foreground">{timeAgo(Date.parse(at))}</span>
+                </span>
+              ))
+            )}
+          </div>
+          {st.migrating && <Warning icon={RefreshCw}>The folder is switching encryption. Sync pauses until that finishes.</Warning>}
+          <ConflictedCopies names={[...new Set([...st.conflictedCopies, ...(preview?.conflictedCopies ?? [])])]} />
+          {preview?.duplicateDevice && (
+            <Warning icon={Copy}>
+              Another computer is writing this device's file in the cloud folder (same device id, e.g. a cloned disk or copied cache folder). Delete{' '}
+              <code className="font-mono">device-id</code> in the cache folder on one of them, then sync again.
+            </Warning>
+          )}
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <Button size="sm" variant={preview ? 'outline' : 'default'} disabled={!!busy} onClick={runPreview}>
+              <RefreshCw className={cn(busy === 'preview' && 'animate-spin')} /> {preview ? 'Preview again' : 'Preview changes'}
+            </Button>
+            {preview && (
+              <Button size="sm" disabled={!!busy} onClick={apply}>
+                <Cloud className={cn(busy === 'apply' && 'animate-pulse')} /> Sync now
+              </Button>
+            )}
+            <span className="text-xs text-muted-foreground">
+              {preview
+                ? `Previewed ${timeAgo(Date.parse(preview.createdAt))}. Every local file that changes is backed up first; nothing is deleted.`
+                : 'Nothing is written until you press Sync now.'}
+            </span>
+          </div>
+        </CardContent>
+      </Card>
+
+      {preview && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Changes</CardTitle>
+            <CardDescription>{changes === 0 ? 'Everything is in sync.' : `${changes} change${changes === 1 ? '' : 's'}. Sync now applies them.`}</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {preview.conflicts.length > 0 && <Conflicts items={preview.conflicts} choices={choices} onChoose={(id, v) => setChoices({ ...choices, [id]: v })} />}
+            <Group icon={ArrowUpFromLine} title="Uploads" hint="From this computer to the cloud folder" items={preview.uploads} />
+            <Group icon={ArrowDownToLine} title="Downloads" hint="New here, from your other devices" items={preview.downloads} />
+            <Group icon={RefreshCw} title="Updates" hint="Newer on another device; replaces the copy here (backed up first)" items={preview.updates} />
+            <Group icon={GitMerge} title="Merges" hint="Changed on both sides and combined; sessions that continued on both are kept as two" items={preview.merges} />
+            <Skipped items={preview.skipped} />
+            <Errors items={preview.errors} />
+            {Object.keys(preview.settings).length > 0 && (
+              <p className="pt-1 text-xs text-muted-foreground">
+                Settings from other devices:{' '}
+                {Object.entries(preview.settings)
+                  .map(([k, d]) => `${k} (${d.name})`)
+                  .join(', ')}
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Devices</CardTitle>
+          <CardDescription>Computers that sync through this folder.</CardDescription>
+        </CardHeader>
+        <CardContent className="px-0">
+          {devices.isLoading ? (
+            <Skeleton className="mx-4 h-16" />
+          ) : devices.error ? (
+            <p className="px-4 text-sm text-muted-foreground">{(devices.error as Error).message}</p>
+          ) : !devices.data?.length ? (
+            <p className="px-4 text-sm text-muted-foreground">No device has synced yet. Preview and sync to add this one.</p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="pl-4">Name</TableHead>
+                  <TableHead>Last update</TableHead>
+                  <TableHead>Profiles</TableHead>
+                  <TableHead className="text-right">Files</TableHead>
+                  <TableHead className="pr-4 text-right">Sessions in use</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {devices.data.map((d) => (
+                  <TableRow key={d.id}>
+                    <TableCell className="pl-4">
+                      <span className="flex items-center gap-2">
+                        <Laptop className="size-4 text-muted-foreground" />
+                        {d.name}
+                        {d.self && <Badge variant="secondary">This computer</Badge>}
+                      </span>
+                    </TableCell>
+                    <TableCell className="text-muted-foreground" title={d.updatedAt ? formatDate(Date.parse(d.updatedAt)) : undefined}>
+                      {d.updatedAt ? timeAgo(Date.parse(d.updatedAt)) : '—'}
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">{d.profiles.join(', ') || '—'}</TableCell>
+                    <TableCell className="text-right tabular-nums">{d.files}</TableCell>
+                    <TableCell className="pr-4 text-right tabular-nums">{d.inUse || '—'}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
+
+// ---------- pieces ----------
+
+function Warning({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
+  return (
+    <p className="flex gap-2 rounded-lg border border-[color-mix(in_oklch,var(--status-idle)_40%,transparent)] bg-[color-mix(in_oklch,var(--status-idle)_10%,transparent)] p-3 text-xs">
+      <Icon className="mt-0.5 size-4 shrink-0 text-[var(--status-idle)]" />
+      <span>{children}</span>
+    </p>
+  )
+}
+
+function ConflictedCopies({ names }: { names: string[] }) {
+  if (!names.length) return null
+  return (
+    <Warning icon={FileWarning}>
+      Your cloud app made {names.length} "conflicted copy" file{names.length === 1 ? '' : 's'} in the folder. AgentsDotSync ignores them; you can delete them in
+      your cloud app: <code className="font-mono">{names.slice(0, 3).join(', ')}</code>
+      {names.length > 3 ? ` and ${names.length - 3} more` : ''}.
+    </Warning>
+  )
+}
+
+/** "project:$HOME/Code/app//<id>.jsonl" → ["~/Code/app", "<id>.jsonl"]; other names as they are. */
+function prettyName(name: string): [string, string | null] {
+  if (name === 'appstate:.claude.json') return ['.claude.json', 'MCP servers and project settings']
+  const m = name.match(/^project(?:dir)?:(.+?)\/\/(.+)$/)
+  if (m) return [m[2]!, m[1]!.replace(/^\$HOME/, '~')]
+  return [name, null]
+}
+
+function NameCell({ name, profile, extra }: { name: string; profile: string; extra?: ReactNode }) {
+  const [file, where] = prettyName(name)
+  return (
+    <div className="min-w-0 flex-1">
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="truncate font-mono text-xs" title={name}>
+          {file}
+        </span>
+        {profile !== 'default' && (
+          <Badge variant="outline" className="font-normal">
+            {profile}
+          </Badge>
+        )}
+      </div>
+      {(where || extra) && (
+        <div className="truncate text-xs text-muted-foreground">
+          {where}
+          {where && extra ? ' · ' : ''}
+          {extra}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const KIND: Record<NonNullable<SyncChange['kind']>, string> = {
+  history: 'prompt history, lines combined',
+  appstate: 'merged key by key',
+  fork: 'continued on both: kept as two sessions',
+  'fast-forward': 'continued on the other device',
+  restore: 'restored',
+}
+
+function Group({ icon: Icon, title, hint, items }: { icon: LucideIcon; title: string; hint: string; items: SyncChange[] }) {
+  if (!items.length) return null
+  const size = items.reduce((n, i) => n + i.size, 0)
+  return (
+    <Collapsible className="rounded-lg border">
+      <CollapsibleTrigger className="group flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted/50">
+        <ChevronRight className="size-4 text-muted-foreground transition-transform group-data-[panel-open]:rotate-90" />
+        <Icon className="size-4 text-primary" />
+        <span className="font-medium">{title}</span>
+        <Badge variant="secondary" className="tabular-nums">
+          {items.length}
+        </Badge>
+        <span className="hidden truncate text-xs text-muted-foreground sm:inline">{hint}</span>
+        <span className="ml-auto text-xs text-muted-foreground tabular-nums">{formatBytes(size)}</span>
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <ul className="divide-y border-t">
+          {items.map((i) => (
+            <li key={`${i.profile}:${i.name}`} className="flex items-center gap-3 px-3 py-1.5">
+              <NameCell
+                name={i.name}
+                profile={i.profile}
+                extra={[i.from && `from ${i.from.name}`, i.kind && KIND[i.kind], i.forkName && `other copy: ${prettyName(i.forkName)[0]}`].filter(Boolean).join(' · ') || undefined}
+              />
+              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{formatBytes(i.size)}</span>
+            </li>
+          ))}
+        </ul>
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
+const REASONS: Record<SkipReason, string> = {
+  'in-use': 'open on another device; comes over once it has ended there',
+  'not-ended': 'open on this computer; waits until the session has ended here',
+  'not-arrived': "the cloud app hasn't finished downloading it yet",
+  'changed-since-preview': 'changed after the preview; preview again',
+  'unsafe-name': 'a file name that is not safe to write here',
+  unresolved: 'conflict left for later',
+}
+
+function Skipped({ items }: { items: SyncSkipped[] }) {
+  if (!items.length) return null
+  return (
+    <Collapsible className="rounded-lg border">
+      <CollapsibleTrigger className="group flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted/50">
+        <ChevronRight className="size-4 text-muted-foreground transition-transform group-data-[panel-open]:rotate-90" />
+        <CircleSlash className="size-4 text-muted-foreground" />
+        <span className="font-medium">Skipped</span>
+        <Badge variant="secondary" className="tabular-nums">
+          {items.length}
+        </Badge>
+        <span className="hidden truncate text-xs text-muted-foreground sm:inline">Left as they are this time</span>
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <ul className="divide-y border-t">
+          {items.map((i) => (
+            <li key={`${i.profile}:${i.name}:${i.reason}`} className="flex items-center gap-3 px-3 py-1.5">
+              <NameCell name={i.name} profile={i.profile} extra={[i.from && i.reason === 'in-use' ? `in use on ${i.from.name}` : null, REASONS[i.reason], i.detail].filter(Boolean).join(' · ')} />
+              {i.reason === 'in-use' && <Lock className="size-3.5 shrink-0 text-muted-foreground" />}
+            </li>
+          ))}
+        </ul>
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
+function Errors({ items }: { items: SyncPreview['errors'] }) {
+  if (!items.length) return null
+  return (
+    <div className="rounded-lg border border-destructive/30">
+      <div className="flex items-center gap-2 px-3 py-2 text-sm">
+        <AlertTriangle className="size-4 text-destructive" />
+        <span className="font-medium">Errors</span>
+        <Badge variant="destructive" className="tabular-nums">
+          {items.length}
+        </Badge>
+        <span className="hidden text-xs text-muted-foreground sm:inline">Device files that couldn't be read; retried on the next sync</span>
+      </div>
+      <ul className="divide-y border-t border-destructive/20">
+        {items.map((e) => (
+          <li key={e.name} className="px-3 py-1.5 text-xs">
+            <span className="font-mono">{e.name}</span> <span className="text-muted-foreground">· {e.error}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function Conflicts({ items, choices, onChoose }: { items: SyncConflict[]; choices: Record<string, string>; onChoose: (id: string, source: string) => void }) {
+  return (
+    <div className="rounded-lg border border-[color-mix(in_oklch,var(--status-idle)_45%,transparent)]">
+      <div className="flex items-center gap-2 px-3 py-2 text-sm">
+        <Swords className="size-4 text-[var(--status-idle)]" />
+        <span className="font-medium">Conflicts</span>
+        <Badge variant="secondary" className="tabular-nums">
+          {items.length}
+        </Badge>
+        <span className="hidden text-xs text-muted-foreground sm:inline">Changed on more than one device: pick the version to keep (the newest is picked)</span>
+      </div>
+      <ul className="divide-y border-t">
+        {items.map((c) => {
+          const chosen = choices[c.id] ?? c.selected
+          const texts = c.options.filter((o) => typeof o.text === 'string')
+          return (
+            <li key={c.id} className="space-y-2 px-3 py-2">
+              <NameCell name={c.name} profile={c.profile} />
+              <div role="radiogroup" aria-label={`Version of ${c.name}`} className="grid gap-2 sm:grid-cols-2">
+                {c.options.map((o) => (
+                  <ConflictChoice key={o.source} option={o} checked={chosen === o.source} onClick={() => onChoose(c.id, o.source)} />
+                ))}
+              </div>
+              {texts.length === 2 ? (
+                <Diff a={texts[0]!.text!} b={texts[1]!.text!} aLabel={texts[0]!.deviceName} bLabel={texts[1]!.deviceName} />
+              ) : (
+                <p className="text-xs text-muted-foreground">The version not kept stays in the cloud folder's history, and local files are backed up before they change.</p>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
+function ConflictChoice({ option, checked, onClick }: { option: ConflictOption; checked: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={checked}
+      onClick={onClick}
+      className={cn('flex items-center gap-3 rounded-lg border p-2 text-left text-sm transition-colors hover:bg-muted/50', checked && 'border-primary ring-1 ring-primary')}
+    >
+      <span className={cn('size-4 shrink-0 rounded-full border', checked && 'border-[5px] border-primary')} />
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium">{option.source === 'local' ? 'This computer' : option.deviceName}</span>
+        <span className="block text-xs text-muted-foreground">
+          {formatDate(option.mtimeMs)} · {formatBytes(option.size)}
+        </span>
+      </span>
+    </button>
+  )
+}
+
+/** A small line diff (longest common subsequence), for text versions when the preview carries them. */
+function Diff({ a, b, aLabel, bLabel }: { a: string; b: string; aLabel: string; bLabel: string }) {
+  const x = a.split('\n').slice(0, 400)
+  const y = b.split('\n').slice(0, 400)
+  const dp = Array.from({ length: x.length + 1 }, () => new Array<number>(y.length + 1).fill(0))
+  for (let i = x.length - 1; i >= 0; i--) for (let j = y.length - 1; j >= 0; j--) dp[i]![j] = x[i] === y[j] ? dp[i + 1]![j + 1]! + 1 : Math.max(dp[i + 1]![j]!, dp[i]![j + 1]!)
+  const out: { t: ' ' | '-' | '+'; s: string }[] = []
+  let i = 0
+  let j = 0
+  while (i < x.length && j < y.length) {
+    if (x[i] === y[j]) {
+      out.push({ t: ' ', s: x[i++]! })
+      j++
+    } else if (dp[i + 1]![j]! >= dp[i]![j + 1]!) out.push({ t: '-', s: x[i++]! })
+    else out.push({ t: '+', s: y[j++]! })
+  }
+  while (i < x.length) out.push({ t: '-', s: x[i++]! })
+  while (j < y.length) out.push({ t: '+', s: y[j++]! })
+  return (
+    <div className="overflow-hidden rounded-md border">
+      <div className="flex gap-4 border-b bg-muted/40 px-2 py-1 text-xs text-muted-foreground">
+        <span className="text-destructive">− {aLabel}</span>
+        <span className="text-[var(--status-working)]">+ {bLabel}</span>
+      </div>
+      <pre className="max-h-64 overflow-auto p-2 font-mono text-xs leading-5">
+        {out.map((l, k) => (
+          <div key={k} className={cn(l.t === '-' && 'bg-destructive/10 text-destructive', l.t === '+' && 'bg-[color-mix(in_oklch,var(--status-working)_12%,transparent)]')}>
+            {l.t} {l.s}
+          </div>
+        ))}
+      </pre>
+    </div>
+  )
+}
