@@ -133,12 +133,7 @@ function SkillDetail({ skill }: { skill: Skill }) {
           {doc.data?.kind === 'markdown' && <MarkdownDoc text={doc.data.text} frontmatter={doc.data.frontmatter} truncated={doc.data.truncated} />}
           {files.data && files.data.length > 0 && (
             <div>
-              <div className="mb-2 flex items-center justify-between">
-                <h3 className="text-sm font-medium">Files</h3>
-                <Button size="sm" variant="ghost" className="gap-1.5" render={<Link to={`/explorer?path=${encodeURIComponent(`${skill.relPath}/SKILL.md`)}`} />}>
-                  <FolderTree className="size-4" /> Read all files in Explorer
-                </Button>
-              </div>
+              <h3 className="mb-2 text-sm font-medium">Files</h3>
               <ul className="divide-y rounded-lg border text-sm">
                 {files.data.map((f) => (
                   <li key={f.relPath} className="flex items-center gap-2 px-3 py-1.5">
@@ -148,7 +143,7 @@ function SkillDetail({ skill }: { skill: Skill }) {
                   </li>
                 ))}
               </ul>
-
+              <p className="mt-2 text-xs text-muted-foreground">Use Open in Explorer above to view all the files.</p>
             </div>
           )}
         </CardContent>
