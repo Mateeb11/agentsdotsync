@@ -10,8 +10,11 @@ import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { ApiError } from '@/lib/api'
 import { ProfileProvider, useProfile } from '@/lib/profile-context'
+import { AppStatePage } from '@/pages/app-state'
 import { ComingSoonPage } from '@/pages/coming-soon'
+import { ConfigPage } from '@/pages/config'
 import { ExplorerPage } from '@/pages/explorer'
+import { HistoryPage } from '@/pages/history'
 import { PlansPage } from '@/pages/plans'
 import { SessionPage } from '@/pages/session'
 import { SessionsPage } from '@/pages/sessions'
@@ -56,10 +59,10 @@ function Pages() {
       <Route path="/sessions/:dir/:id" element={<SessionPage />} />
       <Route path="/skills" element={<SkillsPage />} />
       <Route path="/plans" element={<PlansPage />} />
-      <Route path="/config" element={<ComingSoonPage title="Config" milestone="M3" text="Settings, permissions, hooks, skills, plugins and MCP servers in one place." />} />
-      <Route path="/app-state" element={<ComingSoonPage title="App state" milestone="M3" text="The useful parts of .claude.json, with caches tucked away." />} />
+      <Route path="/config" element={<ConfigPage />} />
+      <Route path="/app-state" element={<AppStatePage />} />
       <Route path="/explorer" element={<ExplorerPage />} />
-      <Route path="/history" element={<ComingSoonPage title="History" milestone="M3" text="Every prompt you typed and each project's memory files." />} />
+      <Route path="/history" element={<HistoryPage />} />
     </Routes>
   )
 }

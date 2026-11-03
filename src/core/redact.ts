@@ -3,8 +3,12 @@
 export const MASK = '••••••'
 
 const SECRET_KEY = /(token|secret|password|passwd|api[-_]?key|apikey|private[-_]?key|credential|auth|oauth|cookie|session[-_]?key|^userid$|^machineid$)/i
-// Keys whose whole value (object or string) is hidden, e.g. MCP server env vars and headers.
-const MASK_WHOLE_VALUE = /^(env|headers|oauthAccount)$/i
+// Keys whose values are hidden but whose names are kept, e.g. MCP server env vars and headers.
+const MASK_VALUES = /^(env|headers)$/i
+// Keys hidden completely, names included (account details).
+const MASK_ALL = /^(oauthAccount|primaryApiKey|customApiKeyResponses)$/i
+// Command-line flags whose value is a secret: --api-key X, --token=X, -p X is not covered on purpose (too broad).
+const SECRET_FLAG = /^--?[\w-]*(key|token|secret|password|passwd|auth|credential)[\w-]*$/i
 // Keys that look secret but are harmless flags or counters.
 const SAFE_KEY = /^(hasTrustDialogAccepted|autoUpdates|authorUrl|.*(Count|At|Cache|Shown|Seen|Dismissed|Enabled|Disabled|Complete|Completed|Status)|.*-auth-status)$/i
 
@@ -22,7 +26,7 @@ const SECRET_TEXT: RegExp[] = [
 ]
 
 export function redactText(text: string): string {
-  let out = text
+  let out = text.replace(/(--?[\w-]*(?:key|token|secret|password|passwd|auth|credential)[\w-]*)(=|\s+)(?!-)(\S+)/gi, `$1$2${MASK}`)
   for (const re of SECRET_TEXT) {
     out = out.replace(re, (m, bearer?: string) => (typeof bearer === 'string' && /^Bearer/i.test(bearer) ? bearer + MASK : MASK))
   }
@@ -33,8 +37,19 @@ function isSecretKey(key: string): boolean {
   return SECRET_KEY.test(key) && !SAFE_KEY.test(key)
 }
 
+/** Masks the value after a secret-looking flag in an argument list: ["--api-key", "X"] → ["--api-key", MASK]. */
+function redactArgs(args: unknown[]): unknown[] {
+  return args.map((a, i) => {
+    const prev = args[i - 1]
+    if (typeof a === 'string' && typeof prev === 'string' && SECRET_FLAG.test(prev) && !a.startsWith('-')) return MASK
+    return redactJson(a)
+  })
+}
+
 export function redactJson(value: unknown, key = ''): unknown {
-  if (key && MASK_WHOLE_VALUE.test(key) && value != null) {
+  if (key && MASK_ALL.test(key) && value != null) return MASK
+  if (key === 'args' && Array.isArray(value)) return redactArgs(value)
+  if (key && MASK_VALUES.test(key) && value != null) {
     if (typeof value === 'object' && !Array.isArray(value)) {
       return Object.fromEntries(Object.keys(value as object).map((k) => [k, MASK]))
     }

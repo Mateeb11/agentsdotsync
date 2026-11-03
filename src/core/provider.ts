@@ -89,6 +89,60 @@ export interface Plan {
   sessions: SessionSummary[] // conversations that wrote this plan (empty once they are cleaned up)
 }
 
+export type SettingsSource = 'user' | 'local'
+
+export interface ConfigView {
+  files: { source: SettingsSource; relPath: string; exists: boolean; isSymlink: boolean; linkTarget: string | null }[]
+  settings: { key: string; value: unknown; source: SettingsSource; overridden: boolean }[] // everything except the sections below
+  permissions: { defaultMode: { value: string; source: SettingsSource } | null; rules: { kind: 'allow' | 'deny' | 'ask'; rule: string; source: SettingsSource }[] }
+  hooks: { event: string; matcher: string; command: string; source: SettingsSource }[]
+  env: { name: string; source: SettingsSource }[] // values are never shown
+  statusLine: { command: string; source: SettingsSource } | null
+  plugins: { id: string; name: string; marketplace: string; enabled: boolean | null; version: string | null; installedAt: string | null; scope: string | null }[]
+  marketplaces: { name: string; source: string; lastUpdated: string | null }[]
+  mcpServers: { name: string; scope: 'user' | 'project'; project: string | null; type: string; target: string }[]
+  instructions: { relPath: string; exists: boolean }
+  agents: { name: string; description: string; relPath: string }[]
+  commands: { name: string; description: string; relPath: string }[]
+}
+
+export interface UsageRow {
+  name: string
+  count: number
+  lastUsedAt: number | null
+}
+
+export interface AppStateView {
+  file: string | null
+  size: number
+  signedIn: boolean // an account is recorded; its details are never sent
+  projects: { path: string; trusted: boolean; allowedTools: number; mcpServers: number; exists: boolean }[]
+  skillUsage: UsageRow[]
+  toolUsage: UsageRow[]
+  pluginUsage: UsageRow[]
+  other: { key: string; summary: string }[] // the remaining keys: caches, flags, counters
+  raw: unknown // whole file, redacted
+}
+
+export interface HistoryPrompt {
+  text: string
+  at: number | null
+  project: string | null
+  sessionId: string | null
+}
+
+export interface HistoryPage {
+  prompts: HistoryPrompt[]
+  total: number // matching prompts before paging
+  projects: { path: string; count: number }[] // all projects in the history, for the filter
+}
+
+export interface MemoryProject {
+  dir: string
+  path: string
+  files: { name: string; relPath: string; size: number; mtimeMs: number }[]
+}
+
 export interface Provider {
   id: string
   displayName: string
@@ -103,6 +157,10 @@ export interface Provider {
   liveSessions(profile: Profile): Promise<LiveSession[]>
   listSkills(profile: Profile): Promise<Skill[]>
   listPlans(profile: Profile): Promise<Plan[]>
+  readConfig(profile: Profile): Promise<ConfigView>
+  readAppState(profile: Profile): Promise<AppStateView>
+  readHistory(profile: Profile, opts: { q?: string; project?: string; offset?: number; limit?: number }): Promise<HistoryPage>
+  listMemory(profile: Profile): Promise<MemoryProject[]>
 }
 
 const providers = new Map<string, Provider>()

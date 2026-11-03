@@ -114,6 +114,60 @@ export interface Plan {
   sessions: SessionSummary[]
 }
 
+export type SettingsSource = 'user' | 'local'
+
+export interface ConfigView {
+  files: { source: SettingsSource; relPath: string; exists: boolean; isSymlink: boolean; linkTarget: string | null }[]
+  settings: { key: string; value: unknown; source: SettingsSource; overridden: boolean }[]
+  permissions: { defaultMode: { value: string; source: SettingsSource } | null; rules: { kind: 'allow' | 'deny' | 'ask'; rule: string; source: SettingsSource }[] }
+  hooks: { event: string; matcher: string; command: string; source: SettingsSource }[]
+  env: { name: string; source: SettingsSource }[]
+  statusLine: { command: string; source: SettingsSource } | null
+  plugins: { id: string; name: string; marketplace: string; enabled: boolean | null; version: string | null; installedAt: string | null; scope: string | null }[]
+  marketplaces: { name: string; source: string; lastUpdated: string | null }[]
+  mcpServers: { name: string; scope: 'user' | 'project'; project: string | null; type: string; target: string }[]
+  instructions: { relPath: string; exists: boolean }
+  agents: { name: string; description: string; relPath: string }[]
+  commands: { name: string; description: string; relPath: string }[]
+}
+
+export interface UsageRow {
+  name: string
+  count: number
+  lastUsedAt: number | null
+}
+
+export interface AppStateView {
+  file: string | null
+  size: number
+  signedIn: boolean
+  projects: { path: string; trusted: boolean; allowedTools: number; mcpServers: number; exists: boolean }[]
+  skillUsage: UsageRow[]
+  toolUsage: UsageRow[]
+  pluginUsage: UsageRow[]
+  other: { key: string; summary: string }[]
+  raw: unknown
+}
+
+export interface HistoryPrompt {
+  text: string
+  at: number | null
+  project: string | null
+  sessionId: string | null
+}
+
+export interface HistoryPage {
+  prompts: HistoryPrompt[]
+  total: number
+  projects: { path: string; count: number }[]
+}
+
+export interface MemoryProject {
+  dir: string
+  path: string
+  files: { name: string; relPath: string; size: number; mtimeMs: number }[]
+}
+
 export class ApiError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -153,4 +207,11 @@ export const api = {
   live: (provider: string, profile: string) => get<LiveSession[]>(`/api/${provider}/${profile}/live`),
   skills: (provider: string, profile: string) => get<Skill[]>(`/api/${provider}/${profile}/skills`),
   plans: (provider: string, profile: string) => get<Plan[]>(`/api/${provider}/${profile}/plans`),
+  config: (provider: string, profile: string) => get<ConfigView>(`/api/${provider}/${profile}/config`),
+  appState: (provider: string, profile: string) => get<AppStateView>(`/api/${provider}/${profile}/appstate`),
+  history: (provider: string, profile: string, o: { q?: string; project?: string; offset?: number; limit?: number }) =>
+    get<HistoryPage>(
+      `/api/${provider}/${profile}/history?q=${q(o.q ?? '')}&project=${q(o.project ?? '')}&offset=${o.offset ?? 0}&limit=${o.limit ?? 100}`,
+    ),
+  memory: (provider: string, profile: string) => get<MemoryProject[]>(`/api/${provider}/${profile}/memory`),
 }

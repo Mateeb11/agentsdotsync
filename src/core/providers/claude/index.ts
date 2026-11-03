@@ -1,5 +1,8 @@
 import type { Provider } from '../../provider.js'
+import { readAppState } from './appstate.js'
 import { classify, isSecretPath } from './classify.js'
+import { readConfig } from './config.js'
+import { listMemory, readHistory } from './history.js'
 import { liveSessions } from './live.js'
 import { listPlans } from './plans.js'
 import { detectClaudeProfiles } from './profiles.js'
@@ -18,4 +21,8 @@ export const claudeProvider: Provider = {
   liveSessions,
   listSkills,
   listPlans,
+  readConfig,
+  readAppState,
+  readHistory,
+  listMemory,
 }

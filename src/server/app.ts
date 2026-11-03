@@ -146,6 +146,33 @@ export function createApp(opts: ServerOptions & { key: string }) {
     return c.json(await r.provider.listPlans(r.profile))
   })
 
+  app.get('/api/:provider/:profile/config', async (c) => {
+    const r = await resolve(c.req.param('provider'), c.req.param('profile'))
+    if (!r) return c.json({ error: 'Unknown profile' }, 404)
+    return c.json(await r.provider.readConfig(r.profile))
+  })
+
+  app.get('/api/:provider/:profile/appstate', async (c) => {
+    const r = await resolve(c.req.param('provider'), c.req.param('profile'))
+    if (!r) return c.json({ error: 'Unknown profile' }, 404)
+    return c.json(await r.provider.readAppState(r.profile))
+  })
+
+  app.get('/api/:provider/:profile/history', async (c) => {
+    const r = await resolve(c.req.param('provider'), c.req.param('profile'))
+    if (!r) return c.json({ error: 'Unknown profile' }, 404)
+    const num = (v: string | undefined) => (v && /^\d+$/.test(v) ? Number(v) : undefined)
+    return c.json(
+      await r.provider.readHistory(r.profile, { q: c.req.query('q'), project: c.req.query('project') || undefined, offset: num(c.req.query('offset')), limit: num(c.req.query('limit')) }),
+    )
+  })
+
+  app.get('/api/:provider/:profile/memory', async (c) => {
+    const r = await resolve(c.req.param('provider'), c.req.param('profile'))
+    if (!r) return c.json({ error: 'Unknown profile' }, 404)
+    return c.json(await r.provider.listMemory(r.profile))
+  })
+
   app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404))
 
   if (opts.webDir && existsSync(opts.webDir)) {
