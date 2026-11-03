@@ -5,6 +5,7 @@ import { stat } from 'node:fs/promises'
 import path from 'node:path'
 import readline from 'node:readline'
 import { looksBinary, readHead } from './fs-readonly.js'
+import { parseFrontmatter } from './markdown.js'
 import { redactJson, redactText } from './redact.js'
 
 const TEXT_LIMIT = 512 * 1024
@@ -16,7 +17,8 @@ export type FileView =
   | { kind: 'secret'; size: number }
   | { kind: 'binary'; size: number }
   | { kind: 'json'; size: number; data: unknown }
-  | { kind: 'markdown' | 'text'; size: number; text: string; truncated: boolean }
+  | { kind: 'markdown'; size: number; text: string; frontmatter: Record<string, string>; truncated: boolean }
+  | { kind: 'text'; size: number; text: string; truncated: boolean }
   | { kind: 'jsonl'; size: number; lines: number; types: Record<string, number>; preview: unknown[] }
 
 export async function viewFile(file: string, isSecret: boolean): Promise<FileView> {
@@ -37,7 +39,11 @@ export async function viewFile(file: string, isSecret: boolean): Promise<FileVie
   }
 
   const { text, truncated } = await readHead(file, TEXT_LIMIT)
-  return { kind: ext === '.md' || ext === '.mdx' ? 'markdown' : 'text', size, text: redactText(text), truncated }
+  if (ext === '.md' || ext === '.mdx') {
+    const doc = parseFrontmatter(redactText(text))
+    return { kind: 'markdown', size, text: doc.body, frontmatter: doc.frontmatter, truncated }
+  }
+  return { kind: 'text', size, text: redactText(text), truncated }
 }
 
 async function viewJsonl(file: string, size: number): Promise<FileView> {

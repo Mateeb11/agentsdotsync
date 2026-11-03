@@ -11,7 +11,7 @@ import type { ProjectGroup, Profile, SearchHit, SessionDetail, SessionItem, Sess
 import { redactText } from '../../redact.js'
 import { encodeProjectPath, guessProjectPath } from './pathcodec.js'
 
-const CACHE_VERSION = 1
+const CACHE_VERSION = 2
 const SEARCH_PROMPTS = 40 // prompts kept per session for search
 const SEARCH_PROMPT_CHARS = 300
 const TOOL_INPUT_CHARS = 2000
@@ -91,6 +91,7 @@ interface CacheEntry {
   mtimeMs: number
   summary: SessionSummary
   search: string // lower-cased title + prompts
+  plans: string[] // plan files this session wrote (plan mode), as absolute paths
 }
 
 async function summarize(file: string, projectDir: string, size: number, mtimeMs: number): Promise<CacheEntry> {
@@ -107,6 +108,7 @@ async function summarize(file: string, projectDir: string, size: number, mtimeMs
   let gitBranch: string | null = null
   let cwd: string | null = null
   const searchParts: string[] = []
+  const plans = new Set<string>()
 
   for await (const r of records(file)) {
     if (r.isSidechain) continue
@@ -124,8 +126,17 @@ async function summarize(file: string, projectDir: string, size: number, mtimeMs
       case 'cost-state':
         if (typeof r.totalCostUSD === 'number') costUSD = r.totalCostUSD
         break
+      case 'attachment': {
+        const planFile = (r.attachment as { planFilePath?: unknown } | undefined)?.planFilePath
+        if (typeof planFile === 'string') plans.add(planFile)
+        break
+      }
       case 'assistant': {
         const msg = message(r)
+        for (const b of blocks(msg?.content)) {
+          const planFile = (b.input as { planFilePath?: unknown } | undefined)?.planFilePath
+          if (b.type === 'tool_use' && typeof planFile === 'string') plans.add(planFile)
+        }
         if (msg?.model && msg.model !== '<synthetic>') model = msg.model
         if (msg?.id) replyIds.add(msg.id)
         else replies++
@@ -159,7 +170,7 @@ async function summarize(file: string, projectDir: string, size: number, mtimeMs
     size,
     mtimeMs,
   }
-  return { size, mtimeMs, summary, search: redactText([title, ...searchParts].join('\n')).toLowerCase() }
+  return { size, mtimeMs, summary, search: redactText([title, ...searchParts].join('\n')).toLowerCase(), plans: [...plans] }
 }
 
 // One index per profile, kept in memory and on disk. Concurrent callers share the same build.
@@ -278,6 +289,16 @@ export async function listSessions(profile: Profile): Promise<ProjectGroup[]> {
   }
   // Projects with conversations first, newest activity first.
   return out.sort((a, b) => Number(b.sessions.length > 0) - Number(a.sessions.length > 0) || (b.lastAt ?? 0) - (a.lastAt ?? 0))
+}
+
+/** Which sessions wrote each plan file (absolute plan path → sessions, newest first). */
+export async function sessionsByPlan(profile: Profile): Promise<Map<string, SessionSummary[]>> {
+  const out = new Map<string, SessionSummary[]>()
+  for (const e of Object.values(await buildIndex(profile))) {
+    for (const plan of e.plans ?? []) out.set(plan, [...(out.get(plan) ?? []), e.summary])
+  }
+  for (const list of out.values()) list.sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0))
+  return out
 }
 
 export async function searchSessions(profile: Profile, query: string, limit = 30): Promise<SearchHit[]> {

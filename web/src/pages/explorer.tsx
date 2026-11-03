@@ -1,11 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
-import { ChevronRight, File, Folder, Link2, Lock } from 'lucide-react'
+import { ChevronRight, File, Folder, Link2, Lock, Unlink } from 'lucide-react'
 import { useState } from 'react'
 import { CategoryBadge } from '@/components/category-badge'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { MarkdownDoc } from '@/components/markdown-doc'
 import { api, type Entry, type FileView } from '@/lib/api'
 import { formatBytes, formatDate } from '@/lib/format'
 import { useProfile } from '@/lib/profile-context'
@@ -61,12 +63,12 @@ function TreeRow(props: { provider: string; profile: string; depth: number; entr
   const { entry: e, depth } = props
   const [open, setOpen] = useState(false)
   const active = props.selected?.relPath === e.relPath
-  const Icon = e.category === 'secret' ? Lock : e.isDir ? Folder : File
+  const Icon = e.brokenLink ? Unlink : e.category === 'secret' ? Lock : e.isDir ? Folder : File
   return (
     <li>
       <button
         type="button"
-        onClick={() => (e.isDir && !e.isSymlink ? setOpen(!open) : props.onSelect(e))}
+        onClick={() => (e.isDir ? setOpen(!open) : props.onSelect(e))}
         className={cn(
           'flex w-full items-center gap-1.5 rounded-md py-1 pr-2 text-left text-sm hover:bg-accent',
           active && 'bg-accent text-accent-foreground',
@@ -74,9 +76,19 @@ function TreeRow(props: { provider: string; profile: string; depth: number; entr
         style={{ paddingLeft: depth * 16 + 6 }}
       >
         <ChevronRight className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', !e.isDir && 'invisible', open && 'rotate-90')} />
-        <Icon className={cn('size-4 shrink-0', e.isDir ? 'text-primary' : 'text-muted-foreground')} />
-        <span className="truncate">{e.name}</span>
-        {e.isSymlink && <Link2 className="size-3.5 shrink-0 text-muted-foreground" />}
+        <Icon className={cn('size-4 shrink-0', e.brokenLink ? 'text-destructive' : e.isDir ? 'text-primary' : 'text-muted-foreground')} />
+        <span className={cn('truncate', e.brokenLink && 'text-muted-foreground line-through')}>{e.name}</span>
+        {e.isSymlink && (
+          <Tooltip>
+            <TooltipTrigger render={<span className="flex min-w-0 shrink items-center gap-1 text-xs text-muted-foreground" />}>
+              <Link2 className="size-3.5 shrink-0" />
+              <span className="truncate">{e.brokenLink ? 'broken link' : e.linkTarget}</span>
+            </TooltipTrigger>
+            <TooltipContent>
+              {e.brokenLink ? `Points to ${e.linkTarget}, which doesn't exist` : `Linked to ${e.linkTarget}`}
+            </TooltipContent>
+          </Tooltip>
+        )}
         <span className="ml-auto shrink-0 pl-2 text-xs text-muted-foreground tabular-nums">{formatBytes(e.size)}</span>
         <CategoryBadge category={e.category} className="shrink-0" />
       </button>
@@ -89,6 +101,7 @@ function FilePanel({ provider, profile, entry }: { provider: string; profile: st
   const { data, isLoading, error } = useQuery({
     queryKey: ['file', provider, profile, entry.relPath],
     queryFn: () => api.file(provider, profile, entry.relPath),
+    enabled: !entry.brokenLink,
   })
   return (
     <>
@@ -103,8 +116,14 @@ function FilePanel({ provider, profile, entry }: { provider: string; profile: st
       </CardHeader>
       <ScrollArea className="min-h-0 flex-1">
         <CardContent className="p-4">
+          {entry.isSymlink && (
+            <p className="mb-3 flex items-center gap-1.5 text-xs text-muted-foreground">
+              <Link2 className="size-3.5" /> Linked to <code className="font-mono">{entry.linkTarget}</code>
+            </p>
+          )}
           {isLoading && <Skeleton className="h-40 w-full" />}
           {error && <p className="text-sm text-destructive">{(error as Error).message}</p>}
+          {entry.brokenLink && <Notice icon={<Unlink className="size-5 text-destructive" />} text="This link points to something that no longer exists, so there is nothing to show." />}
           {data && <FileBody view={data} />}
         </CardContent>
       </ScrollArea>
@@ -123,6 +142,7 @@ function FileBody({ view }: { view: FileView }) {
     case 'json':
       return <pre className={pre}>{JSON.stringify(view.data, null, 2)}</pre>
     case 'markdown':
+      return <MarkdownDoc text={view.text} frontmatter={view.frontmatter} truncated={view.truncated} />
     case 'text':
       return (
         <>

@@ -88,7 +88,7 @@ export function createApp(opts: ServerOptions & { key: string }) {
       // The default profile's app state lives next to the folder; show it at the top level anyway.
       if (!rel && r.profile.appStateFile && path.dirname(r.profile.appStateFile) !== r.profile.root) {
         const st = await stat(r.profile.appStateFile)
-        entries.push({ name: APP_STATE_REL, relPath: APP_STATE_REL, isDir: false, isSymlink: false, size: st.size, mtimeMs: st.mtimeMs, category: 'config' })
+        entries.push({ name: APP_STATE_REL, relPath: APP_STATE_REL, isDir: false, isSymlink: false, linkTarget: null, brokenLink: false, size: st.size, mtimeMs: st.mtimeMs, category: 'config' })
       }
       return c.json(entries)
     } catch (e) {
@@ -132,6 +132,18 @@ export function createApp(opts: ServerOptions & { key: string }) {
     const r = await resolve(c.req.param('provider'), c.req.param('profile'))
     if (!r) return c.json({ error: 'Unknown profile' }, 404)
     return c.json(await r.provider.liveSessions(r.profile))
+  })
+
+  app.get('/api/:provider/:profile/skills', async (c) => {
+    const r = await resolve(c.req.param('provider'), c.req.param('profile'))
+    if (!r) return c.json({ error: 'Unknown profile' }, 404)
+    return c.json(await r.provider.listSkills(r.profile))
+  })
+
+  app.get('/api/:provider/:profile/plans', async (c) => {
+    const r = await resolve(c.req.param('provider'), c.req.param('profile'))
+    if (!r) return c.json({ error: 'Unknown profile' }, 404)
+    return c.json(await r.provider.listPlans(r.profile))
   })
 
   app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404))

@@ -1,4 +1,4 @@
-import { Braces, FolderTree, History, LayoutDashboard, MessagesSquare, SlidersHorizontal } from 'lucide-react'
+import { Braces, ClipboardList, FolderTree, History, LayoutDashboard, MessagesSquare, SlidersHorizontal, Sparkles } from 'lucide-react'
 import { NavLink, useLocation } from 'react-router-dom'
 import { Logo } from '@/components/logo'
 import {
@@ -16,10 +16,12 @@ import {
 export const NAV = [
   { to: '/', label: 'Overview', icon: LayoutDashboard },
   { to: '/sessions', label: 'Sessions', icon: MessagesSquare },
+  { to: '/skills', label: 'Skills', icon: Sparkles },
+  { to: '/plans', label: 'Plans', icon: ClipboardList },
   { to: '/config', label: 'Config', icon: SlidersHorizontal },
   { to: '/app-state', label: 'App state', icon: Braces },
+  { to: '/history', label: 'History', icon: History },
   { to: '/explorer', label: 'Explorer', icon: FolderTree },
-  { to: '/history', label: 'History & plans', icon: History },
 ]
 
 export function AppSidebar() {

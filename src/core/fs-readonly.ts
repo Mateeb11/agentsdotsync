@@ -1,6 +1,6 @@
 // Read-only file helpers. This module deliberately has no write functions: Phase 1 never changes agent folders.
 
-import { open, readdir, stat, lstat } from 'node:fs/promises'
+import { lstat, open, readdir, readlink, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 
 export interface Entry {
@@ -8,7 +8,9 @@ export interface Entry {
   relPath: string
   isDir: boolean
   isSymlink: boolean
-  size: number // bytes; for folders, total of everything inside
+  linkTarget: string | null // where a symlink points, as written in the link
+  brokenLink: boolean // symlink whose target is missing
+  size: number // bytes; for folders, total of everything inside (followed through symlinks)
   mtimeMs: number
 }
 
@@ -25,8 +27,14 @@ export function safeJoin(root: string, relPath: string): string {
 const sizeCache = new Map<string, { at: number; size: number }>()
 const SIZE_TTL_MS = 60_000
 
-/** Total size of a folder (does not follow symlinks). Cached for a minute because folders can be hundreds of MB. */
-export async function folderSize(dir: string): Promise<number> {
+/**
+ * Total size of a folder, following symlinks (linked skills count too). Each real folder is counted once, which
+ * also stops link loops. Cached for a minute because folders can be hundreds of MB.
+ */
+export async function folderSize(dir: string, seen = new Set<string>()): Promise<number> {
+  const real = await realpath(dir).catch(() => dir)
+  if (seen.has(real)) return 0
+  seen.add(real)
   const hit = sizeCache.get(dir)
   if (hit && Date.now() - hit.at < SIZE_TTL_MS) return hit.size
   let total = 0
@@ -38,8 +46,10 @@ export async function folderSize(dir: string): Promise<number> {
   }
   for (const e of entries) {
     const p = path.join(dir, e.name)
-    if (e.isDirectory()) total += await folderSize(p)
+    const st = e.isSymbolicLink() ? await stat(p).catch(() => null) : null
+    if (e.isDirectory() || st?.isDirectory()) total += await folderSize(p, seen)
     else if (e.isFile()) total += (await lstat(p).catch(() => null))?.size ?? 0
+    else if (st?.isFile()) total += st.size
   }
   sizeCache.set(dir, { at: Date.now(), size: total })
   return total
@@ -54,14 +64,18 @@ export async function listDir(root: string, relPath: string): Promise<Entry[]> {
     const ls = await lstat(full).catch(() => null)
     if (!ls) continue
     const isSymlink = ls.isSymbolicLink()
-    const st = isSymlink ? await stat(full).catch(() => ls) : ls
+    // Follow symlinks so linked skills and shared folders show their real contents and size.
+    const target = isSymlink ? await stat(full).catch(() => null) : ls
+    const st = target ?? ls
     const isDir = st.isDirectory()
     out.push({
       name: e.name,
       relPath: path.posix.join(relPath.split(path.sep).join('/'), e.name),
       isDir,
       isSymlink,
-      size: isDir ? (isSymlink ? 0 : await folderSize(full)) : st.size,
+      linkTarget: isSymlink ? await readlink(full).catch(() => null) : null,
+      brokenLink: isSymlink && !target,
+      size: isDir ? await folderSize(full) : st.size,
       mtimeMs: st.mtimeMs,
     })
   }

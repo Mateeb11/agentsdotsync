@@ -68,6 +68,27 @@ export interface SearchHit {
   snippet: string
 }
 
+export interface Skill {
+  name: string // from SKILL.md front matter, or the folder name
+  description: string
+  relPath: string // folder, relative to the profile root (e.g. "skills/mac-disk-cleanup")
+  isSymlink: boolean
+  linkTarget: string | null
+  brokenLink: boolean
+  files: number
+  size: number
+  mtimeMs: number
+}
+
+export interface Plan {
+  name: string // file name without .md
+  title: string // first heading, or the name
+  relPath: string // e.g. "plans/robust-pondering-wilkes.md"
+  size: number
+  mtimeMs: number
+  sessions: SessionSummary[] // conversations that wrote this plan (empty once they are cleaned up)
+}
+
 export interface Provider {
   id: string
   displayName: string
@@ -80,6 +101,8 @@ export interface Provider {
   readSession(profile: Profile, projectDir: string, id: string): Promise<SessionDetail | null>
   searchSessions(profile: Profile, query: string, limit?: number): Promise<SearchHit[]>
   liveSessions(profile: Profile): Promise<LiveSession[]>
+  listSkills(profile: Profile): Promise<Skill[]>
+  listPlans(profile: Profile): Promise<Plan[]>
 }
 
 const providers = new Map<string, Provider>()

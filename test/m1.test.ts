@@ -21,6 +21,7 @@ function snapshot(dir: string): Record<string, string> {
   const walk = (d: string) => {
     for (const e of readdirSync(d, { withFileTypes: true })) {
       const p = path.join(d, e.name)
+      if (e.isSymbolicLink()) continue // links are checked through their targets
       if (e.isDirectory()) walk(p)
       else out[p] = createHash('sha256').update(readFileSync(p)).digest('hex') + ':' + statSync(p).mtimeMs
     }

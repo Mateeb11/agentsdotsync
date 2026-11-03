@@ -20,6 +20,8 @@ export interface Entry {
   relPath: string
   isDir: boolean
   isSymlink: boolean
+  linkTarget: string | null
+  brokenLink: boolean
   size: number
   mtimeMs: number
   category: Category
@@ -29,7 +31,8 @@ export type FileView = { category: Category } & (
   | { kind: 'secret'; size: number }
   | { kind: 'binary'; size: number }
   | { kind: 'json'; size: number; data: unknown }
-  | { kind: 'markdown' | 'text'; size: number; text: string; truncated: boolean }
+  | { kind: 'markdown'; size: number; text: string; frontmatter: Record<string, string>; truncated: boolean }
+  | { kind: 'text'; size: number; text: string; truncated: boolean }
   | { kind: 'jsonl'; size: number; lines: number; types: Record<string, number>; preview: unknown[] }
 )
 
@@ -90,6 +93,27 @@ export interface SearchHit {
   snippet: string
 }
 
+export interface Skill {
+  name: string
+  description: string
+  relPath: string
+  isSymlink: boolean
+  linkTarget: string | null
+  brokenLink: boolean
+  files: number
+  size: number
+  mtimeMs: number
+}
+
+export interface Plan {
+  name: string
+  title: string
+  relPath: string
+  size: number
+  mtimeMs: number
+  sessions: SessionSummary[]
+}
+
 export class ApiError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -127,4 +151,6 @@ export const api = {
     get<SessionDetail>(`/api/${provider}/${profile}/sessions/${q(dir)}/${q(id)}`),
   search: (provider: string, profile: string, query: string) => get<SearchHit[]>(`/api/${provider}/${profile}/search?q=${q(query)}`),
   live: (provider: string, profile: string) => get<LiveSession[]>(`/api/${provider}/${profile}/live`),
+  skills: (provider: string, profile: string) => get<Skill[]>(`/api/${provider}/${profile}/skills`),
+  plans: (provider: string, profile: string) => get<Plan[]>(`/api/${provider}/${profile}/plans`),
 }
