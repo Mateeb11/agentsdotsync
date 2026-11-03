@@ -5,8 +5,11 @@ import type { Category } from '../../provider.js'
 
 const SECRET_FILES = /(^|\/)(\.credentials\.json|[^/]+\.key|[^/]*\.env|\.env\.[\w.-]+|auth\.json|oauth_creds\.json)$/
 
+// The status line's usage cache: plan-limit percentages and reset times only (see usage.ts), not a secret.
+const USAGE_CACHE = /(^|\/)usage-cache\.env$/
+
 export function isSecretPath(rel: string): boolean {
-  return SECRET_FILES.test(rel)
+  return SECRET_FILES.test(rel) && !USAGE_CACHE.test(rel)
 }
 
 const CONFIG_TOP = new Set([
@@ -60,6 +63,7 @@ export function classify(rel: string, isDir: boolean): Category {
     return 'sessions'
   }
   if (top === 'plans' || top === 'history.jsonl') return 'sessions'
+  if (USAGE_CACHE.test(p)) return 'machine' // each machine fetches its own plan usage
   if (top === 'plugins') {
     if (rest.length === 0) return isDir ? 'rebuildable' : 'unknown'
     return rest[0] === 'installed_plugins.json' || rest[0] === 'known_marketplaces.json' ? 'config' : 'rebuildable'

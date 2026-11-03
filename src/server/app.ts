@@ -185,6 +185,12 @@ export function createApp(opts: ServerOptions & { key: string }) {
     return c.json(await r.provider.listMemory(r.profile))
   })
 
+  app.get('/api/:provider/:profile/usage', async (c) => {
+    const r = await resolve(c.req.param('provider'), c.req.param('profile'))
+    if (!r) return c.json({ error: 'Unknown profile' }, 404)
+    return c.json(await r.provider.readUsage(r.profile))
+  })
+
   app.get('/api/openers', (c) => c.json(listOpeners()))
 
   // "Open in…" Finder, a terminal or an editor. Only for paths the tool already lists: a file or folder in the

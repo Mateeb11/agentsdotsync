@@ -12,7 +12,7 @@ import { encodeProjectPath, guessProjectPath } from './pathcodec.js'
 const MAX_TEXT = 2000
 const cache = new Map<string, { mtimeMs: number; size: number; prompts: HistoryPrompt[] }>()
 
-async function loadHistory(profile: Profile): Promise<HistoryPrompt[]> {
+export async function loadHistory(profile: Profile): Promise<HistoryPrompt[]> {
   const file = path.join(profile.root, 'history.jsonl')
   const st = await stat(file).catch(() => null)
   if (!st) return []

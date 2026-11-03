@@ -51,6 +51,7 @@ export interface SessionSummary {
   cwd: string | null
   size: number
   mtimeMs: number
+  tokens: TokenCounts
 }
 
 export interface ProjectGroup {
@@ -183,6 +184,35 @@ export interface MemoryProject {
   files: { name: string; relPath: string; size: number; mtimeMs: number }[]
 }
 
+export interface TokenCounts {
+  input: number
+  output: number
+  cacheRead: number
+  cacheWrite: number
+  replies: number
+}
+
+export interface UsagePeriod {
+  prompts: number
+  sessions: number
+  tokens: TokenCounts
+  topModel: string | null
+}
+
+export interface UsageView {
+  limits: { file: string; fetchedAt: number | null; windows: { id: 'five' | 'seven' | 'scoped'; label: string; pct: number | null; resetsAt: number | null }[] } | null
+  today: UsagePeriod
+  week: UsagePeriod
+  month: UsagePeriod
+  daily: { date: string; prompts: number; sessions: number; output: Record<string, number> }[]
+  models: (TokenCounts & { model: string })[]
+  hours: number[]
+  projects: { path: string; prompts: number }[]
+  topSessions: SessionSummary[]
+  tokensSince: string | null
+  longTerm: { lastComputed: string | null; firstSessionDate: string | null; totalSessions: number | null; totalMessages: number | null; models: (TokenCounts & { model: string })[] } | null
+}
+
 export class ApiError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -247,6 +277,7 @@ export const api = {
     ),
   memory: (provider: string, profile: string) => get<MemoryProject[]>(`/api/${provider}/${profile}/memory`),
   openers: () => get<Opener[]>('/api/openers'),
+  usage: (provider: string, profile: string) => get<UsageView>(`/api/${provider}/${profile}/usage`),
   openIn: (provider: string, profile: string, app: string, target: OpenTarget) =>
     post<{ ok: true }>(`/api/${provider}/${profile}/open`, { app, ...target }),
 }

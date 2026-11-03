@@ -1,0 +1,171 @@
+// Consumption: tokens by model and day (from conversations, kept ~30 days), prompts (history.jsonl, all time),
+// Claude's own /stats cache for older months, and plan limits from the status line's usage-cache.env.
+// Plan limits are never fetched here: that needs the login token, which AgentsDotSync does not read.
+
+import { readFile, stat } from 'node:fs/promises'
+import path from 'node:path'
+import type { LimitWindow, Profile, SessionSummary, TokenCounts, UsagePeriod, UsageView } from '../../provider.js'
+import { loadHistory } from './history.js'
+import { emptyTokens, localDay, usageEntries } from './sessions.js'
+
+const DAY = 24 * 60 * 60 * 1000
+const USAGE_CACHE = 'usage-cache.env'
+// Only these keys are read from the cache; anything else in the file is ignored.
+const LIMIT_KEYS = new Set(['five_pct', 'five_reset', 'seven_pct', 'seven_reset', 'scoped_pct', 'scoped_reset', 'scoped_name', 'fetched_at'])
+
+const num = (v: string | undefined) => (v !== undefined && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : null)
+/** Reset times and fetched_at are written as epoch seconds; accept milliseconds too. */
+const toMs = (v: number | null) => (v === null ? null : v < 1e12 ? v * 1000 : v)
+
+async function readLimits(profile: Profile): Promise<UsageView['limits']> {
+  const file = path.join(profile.root, USAGE_CACHE)
+  let text: string
+  try {
+    text = await readFile(file, 'utf8')
+  } catch {
+    return null
+  }
+  const v: Record<string, string> = {}
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.match(/^\s*([a-z_]+)\s*=\s*"?([^"\n]*)"?\s*$/)
+    if (m && LIMIT_KEYS.has(m[1])) v[m[1]] = m[2].trim()
+  }
+  const name = (v.scoped_name ?? '').replace(/[^\w .-]/g, '').slice(0, 30)
+  const windows: LimitWindow[] = [
+    { id: 'five', label: '5-hour window', pct: num(v.five_pct), resetsAt: toMs(num(v.five_reset)) },
+    { id: 'seven', label: 'Weekly · all models', pct: num(v.seven_pct), resetsAt: toMs(num(v.seven_reset)) },
+  ]
+  if (name || num(v.scoped_pct) !== null) windows.push({ id: 'scoped', label: `Weekly · ${name || 'one model'}`, pct: num(v.scoped_pct), resetsAt: toMs(num(v.scoped_reset)) })
+  const fetchedAt = toMs(num(v.fetched_at)) ?? (await stat(file)).mtimeMs
+  return { file, fetchedAt, windows }
+}
+
+const add = (a: TokenCounts, b: TokenCounts) => {
+  a.input += b.input
+  a.output += b.output
+  a.cacheRead += b.cacheRead
+  a.cacheWrite += b.cacheWrite
+  a.replies += b.replies
+}
+
+interface StatsCache {
+  lastComputedDate?: string
+  firstSessionDate?: string
+  totalSessions?: number
+  totalMessages?: number
+  modelUsage?: Record<string, { inputTokens?: number; outputTokens?: number; cacheReadInputTokens?: number; cacheCreationInputTokens?: number }>
+}
+
+async function readStatsCache(profile: Profile): Promise<UsageView['longTerm']> {
+  try {
+    const s = JSON.parse(await readFile(path.join(profile.root, 'stats-cache.json'), 'utf8')) as StatsCache
+    const models = Object.entries(s.modelUsage ?? {})
+      .map(([model, u]) => ({
+        model,
+        input: u.inputTokens ?? 0,
+        output: u.outputTokens ?? 0,
+        cacheRead: u.cacheReadInputTokens ?? 0,
+        cacheWrite: u.cacheCreationInputTokens ?? 0,
+        replies: 0,
+      }))
+      .sort((a, b) => b.output - a.output)
+    return {
+      lastComputed: s.lastComputedDate ?? null,
+      firstSessionDate: s.firstSessionDate ?? null,
+      totalSessions: s.totalSessions ?? null,
+      totalMessages: s.totalMessages ?? null,
+      models,
+    }
+  } catch {
+    return null
+  }
+}
+
+export async function readUsage(profile: Profile): Promise<UsageView> {
+  const now = Date.now()
+  const today = localDay(now)
+  const days = Array.from({ length: 30 }, (_, i) => localDay(now - (29 - i) * DAY)) // oldest first
+  const inWeek = new Set(days.slice(-7))
+  const inMonth = new Set(days)
+
+  const entries = await usageEntries(profile)
+  const prompts = await loadHistory(profile)
+
+  const period = (): UsagePeriod & { models: Record<string, number>; sessionIds: Set<string> } => ({
+    prompts: 0,
+    sessions: 0,
+    tokens: emptyTokens(),
+    topModel: null,
+    models: {},
+    sessionIds: new Set(),
+  })
+  const periods = { today: period(), week: period(), month: period() }
+  const daily = new Map(days.map((d) => [d, { date: d, prompts: 0, sessions: 0, output: {} as Record<string, number>, ids: new Set<string>() }]))
+  const models = new Map<string, TokenCounts>()
+  const sessionOutput = new Map<string, number>()
+  let tokensSince: string | null = null
+
+  for (const { summary, usage } of entries) {
+    for (const [day, byModel] of Object.entries(usage)) {
+      if (!tokensSince || day < tokensSince) tokensSince = day
+      if (!inMonth.has(day)) continue
+      const d = daily.get(day)!
+      d.ids.add(summary.id)
+      for (const [model, t] of Object.entries(byModel)) {
+        d.output[model] = (d.output[model] ?? 0) + t.output
+        add((models.get(model) ?? models.set(model, emptyTokens()).get(model))!, t)
+        sessionOutput.set(summary.id, (sessionOutput.get(summary.id) ?? 0) + t.output)
+        for (const [p, ok] of [
+          [periods.today, day === today],
+          [periods.week, inWeek.has(day)],
+          [periods.month, true],
+        ] as const) {
+          if (!ok) continue
+          add(p.tokens, t)
+          p.models[model] = (p.models[model] ?? 0) + t.output
+          p.sessionIds.add(summary.id)
+        }
+      }
+    }
+  }
+
+  const hours = Array(24).fill(0) as number[]
+  const projectPrompts = new Map<string, number>()
+  for (const p of prompts) {
+    if (p.at === null) continue
+    hours[new Date(p.at).getHours()]++
+    const day = localDay(p.at)
+    if (!inMonth.has(day)) continue
+    daily.get(day)!.prompts++
+    if (p.project) projectPrompts.set(p.project, (projectPrompts.get(p.project) ?? 0) + 1)
+    periods.month.prompts++
+    if (inWeek.has(day)) periods.week.prompts++
+    if (day === today) periods.today.prompts++
+  }
+
+  const finish = (p: ReturnType<typeof period>): UsagePeriod => ({
+    prompts: p.prompts,
+    sessions: p.sessionIds.size,
+    tokens: p.tokens,
+    topModel: Object.entries(p.models).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null,
+  })
+  const byId = new Map<string, SessionSummary>(entries.map((e) => [e.summary.id, e.summary]))
+
+  return {
+    limits: await readLimits(profile),
+    today: finish(periods.today),
+    week: finish(periods.week),
+    month: finish(periods.month),
+    daily: [...daily.values()].map(({ ids, ...d }) => ({ ...d, sessions: ids.size })),
+    models: [...models.entries()].map(([model, t]) => ({ model, ...t })).sort((a, b) => b.output - a.output),
+    hours,
+    projects: [...projectPrompts.entries()].map(([p, n]) => ({ path: p, prompts: n })).sort((a, b) => b.prompts - a.prompts).slice(0, 10),
+    topSessions: [...sessionOutput.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 10)
+      .map(([id]) => byId.get(id)!)
+      .filter(Boolean),
+    tokensSince,
+    longTerm: await readStatsCache(profile),
+  }
+}

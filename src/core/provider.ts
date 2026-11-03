@@ -26,7 +26,19 @@ export interface SessionSummary {
   cwd: string | null
   size: number
   mtimeMs: number
+  tokens: TokenCounts // this conversation and its sub-agents
 }
+
+export interface TokenCounts {
+  input: number
+  output: number
+  cacheRead: number
+  cacheWrite: number
+  replies: number // API responses counted
+}
+
+/** Tokens per local day ("2026-11-03") and per model. */
+export type UsageByDay = Record<string, Record<string, TokenCounts>>
 
 export interface ProjectGroup {
   dir: string
@@ -158,6 +170,40 @@ export interface MemoryProject {
   files: { name: string; relPath: string; size: number; mtimeMs: number }[]
 }
 
+export interface LimitWindow {
+  id: 'five' | 'seven' | 'scoped'
+  label: string
+  pct: number | null
+  resetsAt: number | null // ms
+}
+
+export interface UsagePeriod {
+  prompts: number
+  sessions: number
+  tokens: TokenCounts
+  topModel: string | null
+}
+
+export interface UsageView {
+  limits: { file: string; fetchedAt: number | null; windows: LimitWindow[] } | null // null: no status line cache yet
+  today: UsagePeriod
+  week: UsagePeriod
+  month: UsagePeriod
+  daily: { date: string; prompts: number; sessions: number; output: Record<string, number> }[] // last 30 days, oldest first
+  models: (TokenCounts & { model: string })[] // last 30 days, most output first
+  hours: number[] // prompts per hour of day (0–23), whole history
+  projects: { path: string; prompts: number }[] // last 30 days, top 10
+  topSessions: SessionSummary[] // last 30 days, most output tokens first
+  tokensSince: string | null // oldest day with token data (conversations are kept ~30 days)
+  longTerm: {
+    lastComputed: string | null
+    firstSessionDate: string | null
+    totalSessions: number | null
+    totalMessages: number | null
+    models: (TokenCounts & { model: string })[]
+  } | null // Claude's own /stats cache
+}
+
 export interface Provider {
   id: string
   displayName: string
@@ -177,6 +223,7 @@ export interface Provider {
   readAppState(profile: Profile): Promise<AppStateView>
   readHistory(profile: Profile, opts: { q?: string; project?: string; offset?: number; limit?: number }): Promise<HistoryPage>
   listMemory(profile: Profile): Promise<MemoryProject[]>
+  readUsage(profile: Profile): Promise<UsageView>
 }
 
 const providers = new Map<string, Provider>()

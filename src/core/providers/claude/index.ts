@@ -8,6 +8,7 @@ import { listPlans, readPlan } from './plans.js'
 import { detectClaudeProfiles } from './profiles.js'
 import { listSessions, readSession, searchSessions } from './sessions.js'
 import { listSkills } from './skills.js'
+import { readUsage } from './usage.js'
 
 export const claudeProvider: Provider = {
   id: 'claude',
@@ -26,4 +27,5 @@ export const claudeProvider: Provider = {
   readAppState,
   readHistory,
   listMemory,
+  readUsage,
 }

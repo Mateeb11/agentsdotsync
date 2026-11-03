@@ -7,11 +7,11 @@ import { readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import readline from 'node:readline'
 import { cacheFile, loadCache, saveCache } from '../../index-cache.js'
-import type { ProjectGroup, Profile, SearchHit, SessionDetail, SessionItem, SessionSummary } from '../../provider.js'
+import type { ProjectGroup, Profile, SearchHit, SessionDetail, SessionItem, SessionSummary, TokenCounts, UsageByDay } from '../../provider.js'
 import { redactText } from '../../redact.js'
 import { encodeProjectPath, guessProjectPath } from './pathcodec.js'
 
-const CACHE_VERSION = 4
+const CACHE_VERSION = 5
 const SEARCH_PROMPTS = 40 // prompts kept per session for search
 const SEARCH_PROMPT_CHARS = 300
 const TOOL_INPUT_CHARS = 2000
@@ -97,6 +97,55 @@ interface CacheEntry {
   search: string // lower-cased title + prompts
   plans: string[] // plan files this session (or its sub-agents) wrote: plan mode, plus *PLAN.md files written or edited
   subagentsStamp: number // newest change in the session's sub-agent transcripts, to notice when they change
+  usage: UsageByDay // tokens by day and model, this conversation and its sub-agents
+}
+
+// ---------- token usage ----------
+
+export const emptyTokens = (): TokenCounts => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, replies: 0 })
+
+/** Local calendar day of a timestamp, e.g. "2026-11-03". */
+export function localDay(ms: number): string {
+  const d = new Date(ms)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/**
+ * Adds one assistant record's token usage. A reply is written as several records that share a message id and
+ * repeat the same usage, so each id is counted once.
+ */
+function addUsage(r: Rec, usage: UsageByDay, seen: Set<string>) {
+  if (r.type !== 'assistant') return
+  const msg = message(r) as { id?: string; model?: string; usage?: Record<string, unknown> } | null
+  const u = msg?.usage
+  const at = ts(r)
+  if (!u || !msg?.model || msg.model === '<synthetic>' || at === null) return
+  if (msg.id) {
+    if (seen.has(msg.id)) return
+    seen.add(msg.id)
+  }
+  const n = (v: unknown) => (typeof v === 'number' ? v : 0)
+  const day = (usage[localDay(at)] ??= {})
+  const t = (day[msg.model] ??= emptyTokens())
+  t.input += n(u.input_tokens)
+  t.output += n(u.output_tokens)
+  t.cacheRead += n(u.cache_read_input_tokens)
+  t.cacheWrite += n(u.cache_creation_input_tokens)
+  t.replies++
+}
+
+export function sumUsage(usage: UsageByDay): TokenCounts {
+  const total = emptyTokens()
+  for (const models of Object.values(usage)) {
+    for (const t of Object.values(models)) {
+      total.input += t.input
+      total.output += t.output
+      total.cacheRead += t.cacheRead
+      total.cacheWrite += t.cacheWrite
+      total.replies += t.replies
+    }
+  }
+  return total
 }
 
 /** Sub-agent transcripts of a session: projects/<dir>/<sessionId>/subagents/*.jsonl */
@@ -108,13 +157,16 @@ async function subagentFiles(sessionFile: string): Promise<{ files: string[]; st
   return { files, stamp }
 }
 
-/** Plan files written or edited in one transcript (used for sub-agents, which do much of the writing). */
-async function planWrites(file: string, into: Set<string>) {
+/** Token usage and plan files written in a sub-agent transcript (sub-agents do much of the work). */
+async function scanSubagent(file: string, into: Set<string>, usage: UsageByDay, seen: Set<string>) {
   const rl = readline.createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity })
   for await (const line of rl) {
-    if (!line.includes('"file_path"') || !/plans?\.md"/i.test(line)) continue // cheap filter before parsing
+    const hasUsage = line.includes('"usage"')
+    const hasPlan = line.includes('"file_path"') && /plans?\.md"/i.test(line)
+    if (!hasUsage && !hasPlan) continue // cheap filter before parsing
     try {
       const r = JSON.parse(line) as Rec
+      if (hasUsage) addUsage(r, usage, seen)
       for (const b of blocks(message(r)?.content)) {
         const fp = (b.input as { file_path?: unknown } | undefined)?.file_path
         if (b.type === 'tool_use' && WRITE_TOOLS.has(b.name ?? '') && typeof fp === 'string' && PLAN_FILE.test(fp)) into.add(fp)
@@ -140,8 +192,11 @@ async function summarize(file: string, projectDir: string, size: number, mtimeMs
   let cwd: string | null = null
   const searchParts: string[] = []
   const plans = new Set<string>()
+  const usage: UsageByDay = {}
+  const seenReplies = new Set<string>()
 
   for await (const r of records(file)) {
+    addUsage(r, usage, seenReplies) // sidechain (sub-agent) replies use tokens too
     if (r.isSidechain) continue
     const t = ts(r)
     if (t !== null) {
@@ -202,10 +257,20 @@ async function summarize(file: string, projectDir: string, size: number, mtimeMs
     cwd,
     size,
     mtimeMs,
+    tokens: emptyTokens(),
   }
   const sub = await subagentFiles(file)
-  for (const f of sub.files) await planWrites(f, plans)
-  return { size, mtimeMs, summary, search: redactText([title, ...searchParts].join('\n')).toLowerCase(), plans: [...plans], subagentsStamp: sub.stamp }
+  for (const f of sub.files) await scanSubagent(f, plans, usage, seenReplies)
+  summary.tokens = sumUsage(usage)
+  return {
+    size,
+    mtimeMs,
+    summary,
+    search: redactText([title, ...searchParts].join('\n')).toLowerCase(),
+    plans: [...plans],
+    subagentsStamp: sub.stamp,
+    usage,
+  }
 }
 
 // One index per profile, kept in memory and on disk. Concurrent callers share the same build.
@@ -334,6 +399,11 @@ export async function sessionsByPlan(profile: Profile): Promise<Map<string, Sess
   }
   for (const list of out.values()) list.sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0))
   return out
+}
+
+/** Token usage of every indexed conversation, with its summary. */
+export async function usageEntries(profile: Profile): Promise<{ summary: SessionSummary; usage: UsageByDay }[]> {
+  return Object.values(await buildIndex(profile)).map((e) => ({ summary: e.summary, usage: e.usage ?? {} }))
 }
 
 export async function searchSessions(profile: Profile, query: string, limit = 30): Promise<SearchHit[]> {
