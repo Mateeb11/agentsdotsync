@@ -44,6 +44,7 @@ describe('classify', () => {
     ['usage-cache.env', false, 'secret'],
     ['daemon.log', false, 'machine'],
     ['settings.json.bak-20261014', false, 'machine'],
+    ['usage-refresh.sh', false, 'config'],
     ['something-new', true, 'unknown'],
   ])('%s → %s', (rel, isDir, cat) => {
     expect(classify(rel, isDir as boolean)).toBe(cat)

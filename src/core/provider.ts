@@ -11,6 +11,61 @@ export interface Profile {
   isDefault: boolean
 }
 
+export interface SessionSummary {
+  id: string
+  projectDir: string // folder that groups sessions (for Claude: projects/<encoded-path>)
+  title: string
+  titleSource: 'ai' | 'prompt' | 'none'
+  startedAt: number | null // ms
+  lastAt: number | null // ms
+  prompts: number // what the user typed
+  replies: number // assistant turns
+  model: string | null
+  costUSD: number | null
+  gitBranch: string | null
+  cwd: string | null
+  size: number
+  mtimeMs: number
+}
+
+export interface ProjectGroup {
+  dir: string
+  path: string // real project path
+  pathGuessed: boolean // true when no transcript recorded the path and it was decoded from the folder name
+  sessions: SessionSummary[]
+}
+
+export type LiveStatus = 'working' | 'idle' | 'stale'
+
+export interface LiveSession {
+  sessionId: string
+  pid: number
+  name: string | null
+  cwd: string | null
+  kind: string | null // "interactive" (terminal) or "bg" (background)
+  status: LiveStatus
+  rawStatus: string | null
+  startedAt: number | null
+  statusUpdatedAt: number | null
+}
+
+export type SessionItem =
+  | { kind: 'prompt'; text: string; at: number | null; command?: boolean }
+  | { kind: 'text'; text: string; at: number | null; model: string | null }
+  | { kind: 'tool'; id: string; name: string; input: string; result: string | null; isError: boolean; at: number | null }
+  | { kind: 'event'; label: string; text?: string; at: number | null }
+
+export interface SessionDetail {
+  summary: SessionSummary
+  items: SessionItem[]
+  thinkingBlocks: number // hidden from the view, counted only
+}
+
+export interface SearchHit {
+  session: SessionSummary
+  snippet: string
+}
+
 export interface Provider {
   id: string
   displayName: string
@@ -19,6 +74,10 @@ export interface Provider {
   classify(relPath: string, isDir: boolean): Category
   /** Relative paths (or basename patterns) whose contents must never be read. */
   isSecretPath(relPath: string): boolean
+  listSessions(profile: Profile): Promise<ProjectGroup[]>
+  readSession(profile: Profile, projectDir: string, id: string): Promise<SessionDetail | null>
+  searchSessions(profile: Profile, query: string, limit?: number): Promise<SearchHit[]>
+  liveSessions(profile: Profile): Promise<LiveSession[]>
 }
 
 const providers = new Map<string, Provider>()

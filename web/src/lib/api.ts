@@ -33,6 +33,61 @@ export type FileView = { category: Category } & (
   | { kind: 'jsonl'; size: number; lines: number; types: Record<string, number>; preview: unknown[] }
 )
 
+export interface SessionSummary {
+  id: string
+  projectDir: string
+  title: string
+  titleSource: 'ai' | 'prompt' | 'none'
+  startedAt: number | null
+  lastAt: number | null
+  prompts: number
+  replies: number
+  model: string | null
+  costUSD: number | null
+  gitBranch: string | null
+  cwd: string | null
+  size: number
+  mtimeMs: number
+}
+
+export interface ProjectGroup {
+  dir: string
+  path: string
+  pathGuessed: boolean
+  sessions: SessionSummary[]
+}
+
+export type LiveStatus = 'working' | 'idle' | 'stale'
+
+export interface LiveSession {
+  sessionId: string
+  pid: number
+  name: string | null
+  cwd: string | null
+  kind: string | null
+  status: LiveStatus
+  rawStatus: string | null
+  startedAt: number | null
+  statusUpdatedAt: number | null
+}
+
+export type SessionItem =
+  | { kind: 'prompt'; text: string; at: number | null; command?: boolean }
+  | { kind: 'text'; text: string; at: number | null; model: string | null }
+  | { kind: 'tool'; id: string; name: string; input: string; result: string | null; isError: boolean; at: number | null }
+  | { kind: 'event'; label: string; text?: string; at: number | null }
+
+export interface SessionDetail {
+  summary: SessionSummary
+  items: SessionItem[]
+  thinkingBlocks: number
+}
+
+export interface SearchHit {
+  session: SessionSummary
+  snippet: string
+}
+
 export class ApiError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -65,4 +120,9 @@ export const api = {
   profiles: (provider: string) => get<Profile[]>(`/api/${provider}/profiles`),
   tree: (provider: string, profile: string, path = '') => get<Entry[]>(`/api/${provider}/${profile}/tree?path=${q(path)}`),
   file: (provider: string, profile: string, path: string) => get<FileView>(`/api/${provider}/${profile}/file?path=${q(path)}`),
+  sessions: (provider: string, profile: string) => get<ProjectGroup[]>(`/api/${provider}/${profile}/sessions`),
+  session: (provider: string, profile: string, dir: string, id: string) =>
+    get<SessionDetail>(`/api/${provider}/${profile}/sessions/${q(dir)}/${q(id)}`),
+  search: (provider: string, profile: string, query: string) => get<SearchHit[]>(`/api/${provider}/${profile}/search?q=${q(query)}`),
+  live: (provider: string, profile: string) => get<LiveSession[]>(`/api/${provider}/${profile}/live`),
 }

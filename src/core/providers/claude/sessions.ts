@@ -1,0 +1,319 @@
+// Reads Claude Code transcripts (projects/<dir>/<sessionId>.jsonl).
+// The format is undocumented and changes between versions, so every field is optional and unknown record types
+// are skipped. Files are streamed line by line; summaries are cached by size + mtime.
+
+import { createReadStream } from 'node:fs'
+import { readdir, stat } from 'node:fs/promises'
+import path from 'node:path'
+import readline from 'node:readline'
+import { cacheFile, loadCache, saveCache } from '../../index-cache.js'
+import type { ProjectGroup, Profile, SearchHit, SessionDetail, SessionItem, SessionSummary } from '../../provider.js'
+import { redactText } from '../../redact.js'
+import { guessProjectPath } from './pathcodec.js'
+
+const CACHE_VERSION = 1
+const SEARCH_PROMPTS = 40 // prompts kept per session for search
+const SEARCH_PROMPT_CHARS = 300
+const TOOL_INPUT_CHARS = 2000
+const TOOL_RESULT_CHARS = 4000
+const SESSION_FILE = /^[0-9a-f-]{36}\.jsonl$/i
+
+// ---------- record helpers ----------
+
+type Rec = Record<string, unknown>
+type Block = { type?: string; text?: string; name?: string; id?: string; input?: unknown; tool_use_id?: string; content?: unknown; is_error?: boolean }
+
+const ts = (r: Rec): number | null => {
+  const t = typeof r.timestamp === 'string' ? Date.parse(r.timestamp) : NaN
+  return Number.isFinite(t) ? t : null
+}
+
+const message = (r: Rec) => (r.message && typeof r.message === 'object' ? (r.message as { content?: unknown; model?: string; id?: string }) : null)
+
+function blocks(content: unknown): Block[] {
+  if (typeof content === 'string') return [{ type: 'text', text: content }]
+  return Array.isArray(content) ? (content as Block[]) : []
+}
+
+function blockText(content: unknown): string {
+  return blocks(content)
+    .map((b) => (b.type === 'text' ? b.text ?? '' : b.type === 'image' ? '[image]' : ''))
+    .filter(Boolean)
+    .join('\n')
+}
+
+const tag = (text: string, name: string) => text.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`))?.[1]?.trim()
+
+type UserKind =
+  | { kind: 'prompt'; text: string; command?: boolean }
+  | { kind: 'event'; label: string; text?: string }
+  | { kind: 'tool-results'; results: Block[] }
+  | { kind: 'skip' }
+
+/** Decides what a "user" record really is: something you typed, a slash command, or something Claude Code injected. */
+function classifyUser(r: Rec): UserKind {
+  const msg = message(r)
+  if (!msg) return { kind: 'skip' }
+  const bs = blocks(msg.content)
+  const results = bs.filter((b) => b.type === 'tool_result')
+  if (results.length) return { kind: 'tool-results', results }
+  if (r.isMeta) return { kind: 'skip' }
+  const text = blockText(msg.content).trim()
+  if (!text) return { kind: 'skip' }
+  const origin = (r.origin as { kind?: string } | undefined)?.kind
+  const cmd = tag(text, 'command-name')
+  if (cmd) return { kind: 'prompt', text: [cmd, tag(text, 'command-args')].filter(Boolean).join(' '), command: true }
+  if (text.startsWith('<local-command-stdout>')) return { kind: 'event', label: 'Command output', text: tag(text, 'local-command-stdout') }
+  if (text.startsWith('<task-notification>') || origin === 'task-notification') return { kind: 'event', label: 'Background task finished', text: tag(text, 'summary') ?? tag(text, 'status') }
+  if (text.startsWith('This session is being continued from a previous conversation')) return { kind: 'event', label: 'Continued from an earlier, compacted conversation' }
+  if (origin && origin !== 'human') return { kind: 'skip' }
+  if (!origin && text.startsWith('<')) return { kind: 'skip' } // other injected markup in older transcripts
+  return { kind: 'prompt', text }
+}
+
+async function* records(file: string): AsyncGenerator<Rec> {
+  const rl = readline.createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity })
+  for await (const line of rl) {
+    if (!line) continue
+    try {
+      const r = JSON.parse(line)
+      if (r && typeof r === 'object') yield r as Rec
+    } catch {
+      // a half-written last line while Claude is writing, or a damaged line: skip it
+    }
+  }
+}
+
+// ---------- summaries ----------
+
+interface CacheEntry {
+  size: number
+  mtimeMs: number
+  summary: SessionSummary
+  search: string // lower-cased title + prompts
+}
+
+async function summarize(file: string, projectDir: string, size: number, mtimeMs: number): Promise<CacheEntry> {
+  const id = path.basename(file, '.jsonl')
+  let aiTitle: string | null = null
+  let firstPrompt: string | null = null
+  let startedAt: number | null = null
+  let lastAt: number | null = null
+  let prompts = 0
+  const replyIds = new Set<string>()
+  let replies = 0
+  let model: string | null = null
+  let costUSD: number | null = null
+  let gitBranch: string | null = null
+  let cwd: string | null = null
+  const searchParts: string[] = []
+
+  for await (const r of records(file)) {
+    if (r.isSidechain) continue
+    const t = ts(r)
+    if (t !== null) {
+      startedAt ??= t
+      lastAt = t
+    }
+    if (typeof r.cwd === 'string') cwd ??= r.cwd
+    if (typeof r.gitBranch === 'string' && r.gitBranch) gitBranch = r.gitBranch
+    switch (r.type) {
+      case 'ai-title':
+        if (typeof r.aiTitle === 'string') aiTitle = r.aiTitle
+        break
+      case 'cost-state':
+        if (typeof r.totalCostUSD === 'number') costUSD = r.totalCostUSD
+        break
+      case 'assistant': {
+        const msg = message(r)
+        if (msg?.model && msg.model !== '<synthetic>') model = msg.model
+        if (msg?.id) replyIds.add(msg.id)
+        else replies++
+        break
+      }
+      case 'user': {
+        const u = classifyUser(r)
+        if (u.kind !== 'prompt') break
+        prompts++
+        firstPrompt ??= u.text
+        if (searchParts.length < SEARCH_PROMPTS) searchParts.push(u.text.slice(0, SEARCH_PROMPT_CHARS))
+        break
+      }
+    }
+  }
+
+  const title = aiTitle ?? (firstPrompt ? firstPrompt.replace(/\s+/g, ' ').slice(0, 120) : 'Untitled session')
+  const summary: SessionSummary = {
+    id,
+    projectDir,
+    title: redactText(title),
+    titleSource: aiTitle ? 'ai' : firstPrompt ? 'prompt' : 'none',
+    startedAt,
+    lastAt: lastAt ?? mtimeMs,
+    prompts,
+    replies: replies + replyIds.size,
+    model,
+    costUSD,
+    gitBranch,
+    cwd,
+    size,
+    mtimeMs,
+  }
+  return { size, mtimeMs, summary, search: redactText([title, ...searchParts].join('\n')).toLowerCase() }
+}
+
+// One index per profile, kept in memory and on disk. Concurrent callers share the same build.
+const indexes = new Map<string, { entries: Record<string, CacheEntry>; building: Promise<Record<string, CacheEntry>> | null; loaded: boolean }>()
+
+async function mapLimit<T>(items: T[], limit: number, fn: (item: T) => Promise<void>) {
+  let i = 0
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (i < items.length) await fn(items[i++])
+  }))
+}
+
+async function buildIndex(profile: Profile): Promise<Record<string, CacheEntry>> {
+  let state = indexes.get(profile.root)
+  if (!state) {
+    state = { entries: {}, building: null, loaded: false }
+    indexes.set(profile.root, state)
+  }
+  if (state.building) return state.building
+  const s = state
+  s.building = (async () => {
+    const file = cacheFile('claude-sessions', profile.root)
+    if (!s.loaded) {
+      s.entries = (await loadCache<Record<string, CacheEntry>>(file, CACHE_VERSION)) ?? {}
+      s.loaded = true
+    }
+    const projectsDir = path.join(profile.root, 'projects')
+    const found: { rel: string; full: string; dir: string }[] = []
+    for (const d of await readdir(projectsDir, { withFileTypes: true }).catch(() => [])) {
+      if (!d.isDirectory()) continue
+      for (const f of await readdir(path.join(projectsDir, d.name)).catch(() => [] as string[])) {
+        if (SESSION_FILE.test(f)) found.push({ rel: `${d.name}/${f}`, full: path.join(projectsDir, d.name, f), dir: d.name })
+      }
+    }
+    const next: Record<string, CacheEntry> = {}
+    let changed = found.length !== Object.keys(s.entries).length
+    await mapLimit(found, 8, async ({ rel, full, dir }) => {
+      const st = await stat(full).catch(() => null)
+      if (!st) return
+      const old = s.entries[rel]
+      if (old && old.size === st.size && old.mtimeMs === st.mtimeMs) {
+        next[rel] = old
+        return
+      }
+      changed = true
+      next[rel] = await summarize(full, dir, st.size, st.mtimeMs)
+    })
+    s.entries = next
+    if (changed) await saveCache(file, CACHE_VERSION, next)
+    return next
+  })().finally(() => {
+    s.building = null
+  })
+  return s.building
+}
+
+export async function listSessions(profile: Profile): Promise<ProjectGroup[]> {
+  const entries = await buildIndex(profile)
+  const groups = new Map<string, SessionSummary[]>()
+  for (const e of Object.values(entries)) {
+    const list = groups.get(e.summary.projectDir) ?? []
+    list.push(e.summary)
+    groups.set(e.summary.projectDir, list)
+  }
+  return [...groups.entries()]
+    .map(([dir, sessions]) => {
+      sessions.sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0))
+      const cwd = sessions.find((s) => s.cwd)?.cwd
+      return { dir, path: cwd ?? guessProjectPath(dir), pathGuessed: !cwd, sessions }
+    })
+    .sort((a, b) => (b.sessions[0]?.lastAt ?? 0) - (a.sessions[0]?.lastAt ?? 0))
+}
+
+export async function searchSessions(profile: Profile, query: string, limit = 30): Promise<SearchHit[]> {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  if (!words.length) return []
+  const entries = await buildIndex(profile)
+  const hits: SearchHit[] = []
+  for (const e of Object.values(entries)) {
+    if (!words.every((w) => e.search.includes(w))) continue
+    const at = e.search.indexOf(words[0])
+    const start = Math.max(0, at - 60)
+    const snippet = (start > 0 ? '…' : '') + e.search.slice(start, at + 140).replace(/\s+/g, ' ').trim() + '…'
+    hits.push({ session: e.summary, snippet })
+  }
+  return hits.sort((a, b) => (b.session.lastAt ?? 0) - (a.session.lastAt ?? 0)).slice(0, limit)
+}
+
+// ---------- full conversation ----------
+
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n… (${(s.length - n).toLocaleString()} more characters)` : s)
+
+function toolInput(input: unknown): string {
+  if (input && typeof input === 'object') {
+    const o = input as Record<string, unknown>
+    // Show the most telling field first for common tools.
+    for (const k of ['command', 'file_path', 'pattern', 'url', 'query', 'description', 'prompt']) {
+      if (typeof o[k] === 'string') {
+        const rest = Object.fromEntries(Object.entries(o).filter(([key]) => key !== k))
+        return Object.keys(rest).length ? `${o[k]}\n\n${JSON.stringify(rest, null, 2)}` : String(o[k])
+      }
+    }
+  }
+  return JSON.stringify(input, null, 2) ?? ''
+}
+
+function resultText(content: unknown): string {
+  if (typeof content === 'string') return content
+  return blocks(content)
+    .map((b) => (b.type === 'text' ? b.text ?? '' : b.type === 'image' ? '[image]' : ''))
+    .join('\n')
+}
+
+export async function readSession(profile: Profile, projectDir: string, id: string): Promise<SessionDetail | null> {
+  if (!SESSION_FILE.test(`${id}.jsonl`) || projectDir.includes('/') || projectDir.includes('..')) return null
+  const file = path.join(profile.root, 'projects', projectDir, `${id}.jsonl`)
+  const st = await stat(file).catch(() => null)
+  if (!st) return null
+
+  const items: SessionItem[] = []
+  const tools = new Map<string, Extract<SessionItem, { kind: 'tool' }>>()
+  let thinkingBlocks = 0
+  for await (const r of records(file)) {
+    if (r.isSidechain) continue
+    const at = ts(r)
+    if (r.type === 'assistant') {
+      const msg = message(r)
+      for (const b of blocks(msg?.content)) {
+        if (b.type === 'thinking' || b.type === 'redacted_thinking') thinkingBlocks++
+        else if (b.type === 'text' && b.text?.trim()) items.push({ kind: 'text', text: redactText(b.text), at, model: msg?.model ?? null })
+        else if (b.type === 'tool_use') {
+          const item = { kind: 'tool' as const, id: b.id ?? '', name: b.name ?? 'tool', input: redactText(clip(toolInput(b.input), TOOL_INPUT_CHARS)), result: null, isError: false, at }
+          tools.set(item.id, item)
+          items.push(item)
+        }
+      }
+    } else if (r.type === 'user') {
+      const u = classifyUser(r)
+      if (u.kind === 'prompt') items.push({ kind: 'prompt', text: redactText(u.text), at, command: u.command })
+      else if (u.kind === 'event') items.push({ kind: 'event', label: u.label, text: u.text ? redactText(clip(u.text, TOOL_RESULT_CHARS)) : undefined, at })
+      else if (u.kind === 'tool-results') {
+        for (const b of u.results) {
+          const t = tools.get(b.tool_use_id ?? '')
+          if (!t) continue
+          t.result = redactText(clip(resultText(b.content), TOOL_RESULT_CHARS))
+          t.isError = !!b.is_error
+        }
+      }
+    } else if (r.type === 'system' && r.subtype === 'compact_boundary') {
+      items.push({ kind: 'event', label: 'Conversation compacted', at })
+    }
+  }
+
+  const entries = await buildIndex(profile)
+  const summary = entries[`${projectDir}/${id}.jsonl`]?.summary ?? (await summarize(file, projectDir, st.size, st.mtimeMs)).summary
+  return { summary, items, thinkingBlocks }
+}

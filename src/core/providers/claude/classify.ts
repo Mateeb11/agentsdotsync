@@ -65,6 +65,8 @@ export function classify(rel: string, isDir: boolean): Category {
     return rest[0] === 'installed_plugins.json' || rest[0] === 'known_marketplaces.json' ? 'config' : 'rebuildable'
   }
   if (CONFIG_TOP.has(top)) return 'config'
+  // Your own scripts next to the settings (status line, usage refresh, MCP sync…) are part of your setup.
+  if (rest.length === 0 && !isDir && /\.(sh|zsh|bash|py|js|mjs)$/.test(top)) return 'config'
   if (MACHINE_TOP.has(top) || /-cache\.json$|^stats-cache\.json$|^mcp-needs-auth-cache\.json$/.test(top) || /\.bak(-[\w-]+)?$/.test(top)) {
     return 'machine'
   }

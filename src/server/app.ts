@@ -107,6 +107,31 @@ export function createApp(opts: ServerOptions & { key: string }) {
     }
   })
 
+  app.get('/api/:provider/:profile/sessions', async (c) => {
+    const r = await resolve(c.req.param('provider'), c.req.param('profile'))
+    if (!r) return c.json({ error: 'Unknown profile' }, 404)
+    return c.json(await r.provider.listSessions(r.profile))
+  })
+
+  app.get('/api/:provider/:profile/sessions/:dir/:id', async (c) => {
+    const r = await resolve(c.req.param('provider'), c.req.param('profile'))
+    if (!r) return c.json({ error: 'Unknown profile' }, 404)
+    const detail = await r.provider.readSession(r.profile, c.req.param('dir'), c.req.param('id'))
+    return detail ? c.json(detail) : c.json({ error: 'Session not found' }, 404)
+  })
+
+  app.get('/api/:provider/:profile/search', async (c) => {
+    const r = await resolve(c.req.param('provider'), c.req.param('profile'))
+    if (!r) return c.json({ error: 'Unknown profile' }, 404)
+    return c.json(await r.provider.searchSessions(r.profile, c.req.query('q') ?? ''))
+  })
+
+  app.get('/api/:provider/:profile/live', async (c) => {
+    const r = await resolve(c.req.param('provider'), c.req.param('profile'))
+    if (!r) return c.json({ error: 'Unknown profile' }, 404)
+    return c.json(await r.provider.liveSessions(r.profile))
+  })
+
   app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404))
 
   if (opts.webDir && existsSync(opts.webDir)) {
