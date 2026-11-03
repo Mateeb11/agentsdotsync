@@ -16,6 +16,7 @@ agent folders is changed.
 | Page | What it shows |
 |---|---|
 | **Overview** | Sessions, open sessions, skills, plans, MCP servers, disk use by category, and things that need attention (sessions close to Claude's 30-day cleanup, broken skill links, left-over session files) |
+| **Usage** | Plan limits (5-hour and weekly, from your status line), which service answers your requests (Claude subscription, API key, Vertex AI, Bedrock…), tokens and estimated cost by day, model and session, busiest hours and projects. Costs are estimates at Anthropic's list prices |
 | **Sessions** | Every conversation, grouped by project, with live status (working, idle, ended, stale), a readable conversation view (newest or oldest first), search, and the `claude --resume` command to copy |
 | **Skills** | Your skills with their name and description, rendered `SKILL.md`, linked skills followed, broken links flagged |
 | **Plans** | Plans from plan mode, plans kept in project memory, and `*PLAN.md` files Claude wrote into your projects, each linked to the conversation that wrote it |

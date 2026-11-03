@@ -5,8 +5,10 @@
 import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import type { LimitWindow, Profile, SessionSummary, TokenCounts, UsagePeriod, UsageView } from '../../provider.js'
+import { PRICES_CHECKED, replyCost } from '../../pricing.js'
+import { readAccount } from './account.js'
 import { loadHistory } from './history.js'
-import { emptyTokens, localDay, usageEntries } from './sessions.js'
+import { addTokens, emptyTokens, localDay, usageEntries } from './sessions.js'
 
 const DAY = 24 * 60 * 60 * 1000
 const USAGE_CACHE = 'usage-cache.env'
@@ -41,13 +43,7 @@ async function readLimits(profile: Profile): Promise<UsageView['limits']> {
   return { file, fetchedAt, windows }
 }
 
-const add = (a: TokenCounts, b: TokenCounts) => {
-  a.input += b.input
-  a.output += b.output
-  a.cacheRead += b.cacheRead
-  a.cacheWrite += b.cacheWrite
-  a.replies += b.replies
-}
+const add = addTokens
 
 interface StatsCache {
   lastComputedDate?: string
@@ -61,14 +57,12 @@ async function readStatsCache(profile: Profile): Promise<UsageView['longTerm']> 
   try {
     const s = JSON.parse(await readFile(path.join(profile.root, 'stats-cache.json'), 'utf8')) as StatsCache
     const models = Object.entries(s.modelUsage ?? {})
-      .map(([model, u]) => ({
-        model,
-        input: u.inputTokens ?? 0,
-        output: u.outputTokens ?? 0,
-        cacheRead: u.cacheReadInputTokens ?? 0,
-        cacheWrite: u.cacheCreationInputTokens ?? 0,
-        replies: 0,
-      }))
+      .map(([model, u]) => {
+        const t = { input: u.inputTokens ?? 0, output: u.outputTokens ?? 0, cacheRead: u.cacheReadInputTokens ?? 0, cacheWrite: u.cacheCreationInputTokens ?? 0 }
+        // Claude's /stats totals don't split cache writes by duration; price them all as 5-minute writes.
+        const cost = replyCost(model, { input: t.input, output: t.output, cacheRead: t.cacheRead, cacheWrite5m: t.cacheWrite, cacheWrite1h: 0 })
+        return { model, ...t, replies: 0, costUSD: cost ?? 0, unpriced: cost === null ? 1 : 0, via: { anthropic: 0, vertex: 0, other: 0 } }
+      })
       .sort((a, b) => b.output - a.output)
     return {
       lastComputed: s.lastComputedDate ?? null,
@@ -101,7 +95,7 @@ export async function readUsage(profile: Profile): Promise<UsageView> {
     sessionIds: new Set(),
   })
   const periods = { today: period(), week: period(), month: period() }
-  const daily = new Map(days.map((d) => [d, { date: d, prompts: 0, sessions: 0, output: {} as Record<string, number>, ids: new Set<string>() }]))
+  const daily = new Map(days.map((d) => [d, { date: d, prompts: 0, sessions: 0, costUSD: 0, output: {} as Record<string, number>, ids: new Set<string>() }]))
   const models = new Map<string, TokenCounts>()
   const sessionOutput = new Map<string, number>()
   let tokensSince: string | null = null
@@ -114,6 +108,7 @@ export async function readUsage(profile: Profile): Promise<UsageView> {
       d.ids.add(summary.id)
       for (const [model, t] of Object.entries(byModel)) {
         d.output[model] = (d.output[model] ?? 0) + t.output
+        d.costUSD += t.costUSD
         add((models.get(model) ?? models.set(model, emptyTokens()).get(model))!, t)
         sessionOutput.set(summary.id, (sessionOutput.get(summary.id) ?? 0) + t.output)
         for (const [p, ok] of [
@@ -153,6 +148,8 @@ export async function readUsage(profile: Profile): Promise<UsageView> {
   const byId = new Map<string, SessionSummary>(entries.map((e) => [e.summary.id, e.summary]))
 
   return {
+    account: await readAccount(profile, periods.month.tokens.via),
+    pricesChecked: PRICES_CHECKED,
     limits: await readLimits(profile),
     today: finish(periods.today),
     week: finish(periods.week),

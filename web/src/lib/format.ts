@@ -79,3 +79,9 @@ export function timeUntil(ms: number | null, now = Date.now()): string {
   const d = Math.floor(h / 24)
   return `in ${d} day${d === 1 ? '' : 's'} ${h % 24} h`
 }
+
+/** $0.42, $137.29, $1,271 */
+export function formatUSD(n: number): string {
+  if (n >= 1000) return `$${Math.round(n).toLocaleString()}`
+  return `$${n.toFixed(2)}`
+}

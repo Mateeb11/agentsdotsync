@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, ClipboardList, FolderX, HardDrive, MessagesSquare, MonitorDot, ServerCog, Sparkles, Unlink, HelpCircle, Clock } from 'lucide-react'
+import { AlertTriangle, CircleDollarSign, ClipboardList, FolderX, MessagesSquare, MonitorDot, ServerCog, Sparkles, Unlink, HelpCircle, Clock } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { LiveBadge } from '@/components/status-badges'
@@ -7,7 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { api, type Category } from '@/lib/api'
-import { formatBytes, timeAgo } from '@/lib/format'
+import { formatBytes, formatUSD, timeAgo } from '@/lib/format'
 import { useLive } from '@/lib/live'
 import { useProfile } from '@/lib/profile-context'
 import { sessionPath, useSessions } from '@/pages/sessions'
@@ -95,14 +95,21 @@ export function OverviewPage() {
   const loading = sessions.isLoading || tree.isLoading
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      {usage.isLoading ? <Skeleton className="h-36 w-full" /> : usage.data && <Limits limits={usage.data.limits} compact />}
+      {usage.isLoading ? <Skeleton className="h-36 w-full" /> : usage.data && <Limits limits={usage.data.limits} account={usage.data.account} compact />}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         <Stat to="/sessions" icon={<MessagesSquare />} label="Sessions" value={allSessions.length} note={`in ${groups.length} projects`} loading={sessions.isLoading} />
         <Stat to="/sessions" icon={<MonitorDot />} label="Open now" value={open.length} note={`${working} working`} />
         <Stat to="/skills" icon={<Sparkles />} label="Skills" value={skills.data?.length} note={`${(skills.data ?? []).filter((s) => s.isSymlink).length} linked`} loading={skills.isLoading} />
         <Stat to="/plans" icon={<ClipboardList />} label="Plans" value={existingPlans.length} note={`${(plans.data?.length ?? 0) - existingPlans.length} deleted`} loading={plans.isLoading} />
         <Stat to="/config" icon={<ServerCog />} label="MCP servers" value={config.data?.mcpServers.length} note={`${config.data?.plugins.length ?? 0} plugin${config.data?.plugins.length === 1 ? '' : 's'}`} loading={config.isLoading} />
-        <Stat to="/explorer" icon={<HardDrive />} label="Disk used" value={formatBytes(diskTotal)} note={profile?.root.replace(/^\/Users\/[^/]+/, '~')} loading={tree.isLoading} />
+        <Stat
+          to="/usage"
+          icon={<CircleDollarSign />}
+          label="Est. cost, 30d"
+          value={usage.data ? formatUSD(usage.data.month.tokens.costUSD) : undefined}
+          note={usage.data ? `today ${formatUSD(usage.data.today.tokens.costUSD)} · estimate` : undefined}
+          loading={usage.isLoading}
+        />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-5">

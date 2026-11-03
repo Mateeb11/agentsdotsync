@@ -35,6 +35,9 @@ export interface TokenCounts {
   cacheRead: number
   cacheWrite: number
   replies: number // API responses counted
+  costUSD: number // estimate at Anthropic list prices (see pricing.ts)
+  unpriced: number // replies from models without a known price (not in costUSD)
+  via: { anthropic: number; vertex: number; other: number } // replies by who answered, from their request ids
 }
 
 /** Tokens per local day ("2026-11-03") and per model. */
@@ -184,12 +187,27 @@ export interface UsagePeriod {
   topModel: string | null
 }
 
+export type ProviderId = 'subscription' | 'api-key' | 'vertex' | 'bedrock' | 'foundry' | 'gateway' | 'unknown'
+
+export interface AccountView {
+  provider: ProviderId // what this profile is set up to use
+  providerLabel: string // e.g. "Google Vertex AI"
+  region: string | null // Vertex / Bedrock region, when set in settings
+  hasPlanLimits: boolean // only Claude subscriptions have 5-hour / weekly limits
+  signedIn: boolean // a Claude account is recorded
+  plan: string | null // e.g. "Claude Max"
+  role: string | null // e.g. "admin"
+  via30d: TokenCounts['via'] // replies in the last 30 days by who answered
+}
+
 export interface UsageView {
+  account: AccountView
+  pricesChecked: string // date the list prices in pricing.ts were checked
   limits: { file: string; fetchedAt: number | null; windows: LimitWindow[] } | null // null: no status line cache yet
   today: UsagePeriod
   week: UsagePeriod
   month: UsagePeriod
-  daily: { date: string; prompts: number; sessions: number; output: Record<string, number> }[] // last 30 days, oldest first
+  daily: { date: string; prompts: number; sessions: number; costUSD: number; output: Record<string, number> }[] // last 30 days, oldest first
   models: (TokenCounts & { model: string })[] // last 30 days, most output first
   hours: number[] // prompts per hour of day (0–23), whole history
   projects: { path: string; prompts: number }[] // last 30 days, top 10

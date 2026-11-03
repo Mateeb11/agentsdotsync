@@ -7,11 +7,12 @@ import { readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import readline from 'node:readline'
 import { cacheFile, loadCache, saveCache } from '../../index-cache.js'
+import { replyCost } from '../../pricing.js'
 import type { ProjectGroup, Profile, SearchHit, SessionDetail, SessionItem, SessionSummary, TokenCounts, UsageByDay } from '../../provider.js'
 import { redactText } from '../../redact.js'
 import { encodeProjectPath, guessProjectPath } from './pathcodec.js'
 
-const CACHE_VERSION = 5
+const CACHE_VERSION = 6
 const SEARCH_PROMPTS = 40 // prompts kept per session for search
 const SEARCH_PROMPT_CHARS = 300
 const TOOL_INPUT_CHARS = 2000
@@ -102,7 +103,37 @@ interface CacheEntry {
 
 // ---------- token usage ----------
 
-export const emptyTokens = (): TokenCounts => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, replies: 0 })
+export const emptyTokens = (): TokenCounts => ({
+  input: 0,
+  output: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+  replies: 0,
+  costUSD: 0,
+  unpriced: 0,
+  via: { anthropic: 0, vertex: 0, other: 0 },
+})
+
+/** Adds b into a. */
+export function addTokens(a: TokenCounts, b: TokenCounts) {
+  a.input += b.input
+  a.output += b.output
+  a.cacheRead += b.cacheRead
+  a.cacheWrite += b.cacheWrite
+  a.replies += b.replies
+  a.costUSD += b.costUSD
+  a.unpriced += b.unpriced
+  a.via.anthropic += b.via.anthropic
+  a.via.vertex += b.via.vertex
+  a.via.other += b.via.other
+}
+
+/** Who answered a reply, from its request id: Vertex AI ids start with req_vrtx_, Anthropic's with req_. */
+function viaOf(requestId: unknown): keyof TokenCounts['via'] {
+  if (typeof requestId !== 'string') return 'other'
+  if (requestId.startsWith('req_vrtx_')) return 'vertex'
+  return requestId.startsWith('req_') ? 'anthropic' : 'other'
+}
 
 /** Local calendar day of a timestamp, e.g. "2026-11-03". */
 export function localDay(ms: number): string {
@@ -127,24 +158,24 @@ function addUsage(r: Rec, usage: UsageByDay, seen: Set<string>) {
   const n = (v: unknown) => (typeof v === 'number' ? v : 0)
   const day = (usage[localDay(at)] ??= {})
   const t = (day[msg.model] ??= emptyTokens())
-  t.input += n(u.input_tokens)
-  t.output += n(u.output_tokens)
-  t.cacheRead += n(u.cache_read_input_tokens)
-  t.cacheWrite += n(u.cache_creation_input_tokens)
+  const write = n(u.cache_creation_input_tokens)
+  const split = (u.cache_creation ?? {}) as Record<string, unknown>
+  const write1h = Math.min(write, n(split.ephemeral_1h_input_tokens))
+  const reply = { input: n(u.input_tokens), output: n(u.output_tokens), cacheRead: n(u.cache_read_input_tokens), cacheWrite5m: write - write1h, cacheWrite1h: write1h }
+  t.input += reply.input
+  t.output += reply.output
+  t.cacheRead += reply.cacheRead
+  t.cacheWrite += write
   t.replies++
+  const cost = replyCost(msg.model, reply)
+  if (cost === null) t.unpriced++
+  else t.costUSD += cost
+  t.via[viaOf(r.requestId)]++
 }
 
 export function sumUsage(usage: UsageByDay): TokenCounts {
   const total = emptyTokens()
-  for (const models of Object.values(usage)) {
-    for (const t of Object.values(models)) {
-      total.input += t.input
-      total.output += t.output
-      total.cacheRead += t.cacheRead
-      total.cacheWrite += t.cacheWrite
-      total.replies += t.replies
-    }
-  }
+  for (const models of Object.values(usage)) for (const t of Object.values(models)) addTokens(total, t)
   return total
 }
 

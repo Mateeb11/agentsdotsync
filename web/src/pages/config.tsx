@@ -15,6 +15,7 @@ import { api, type ConfigView } from '@/lib/api'
 import { formatDate } from '@/lib/format'
 import { useProfile } from '@/lib/profile-context'
 import { cn } from '@/lib/utils'
+import { AccountCard } from '@/pages/usage'
 
 const explorerLink = (rel: string) => `/explorer?path=${encodeURIComponent(rel)}`
 
@@ -25,12 +26,14 @@ export function ConfigPage() {
     queryFn: () => api.config(provider, profile!.id),
     enabled: !!profile,
   })
+  const usage = useQuery({ queryKey: ['usage', provider, profile?.id], queryFn: () => api.usage(provider, profile!.id), enabled: !!profile })
   if (isLoading) return <Skeleton className="mx-auto h-64 max-w-5xl" />
   if (error || !data) return <p className="text-sm text-destructive">{(error as Error | null)?.message ?? 'Could not read the settings'}</p>
 
   const allow = data.permissions.rules.filter((r) => r.kind === 'allow').length
   return (
     <div className="mx-auto max-w-5xl space-y-4">
+      {usage.data && <AccountCard account={usage.data.account} />}
       <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
         Read from
         {data.files.map((f) => (

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, Check, Copy, Gauge, History, MessagesSquare } from 'lucide-react'
+import { AlertTriangle, Check, Copy, Gauge, History, MessagesSquare, Server, UserCheck } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -9,8 +9,8 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { api, type UsagePeriod, type UsageView } from '@/lib/api'
-import { formatDate, formatTokens, modelName, timeAgo, timeUntil } from '@/lib/format'
+import { api, type AccountView, type UsagePeriod, type UsageView } from '@/lib/api'
+import { formatDate, formatTokens, formatUSD, modelName, timeAgo, timeUntil } from '@/lib/format'
 import { useProfile } from '@/lib/profile-context'
 import { cn } from '@/lib/utils'
 import { sessionPath } from '@/pages/sessions'
@@ -40,7 +40,8 @@ export function UsagePage() {
   const colorOf = new Map(data.models.map((m, i) => [m.model, SERIES[i] ?? 'var(--muted-foreground)']))
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      <Limits limits={data.limits} />
+      <AccountCard account={data.account} />
+      <Limits limits={data.limits} account={data.account} />
       <Periods data={data} />
       <div className="grid gap-4 lg:grid-cols-5">
         <TokensChart data={data} colorOf={colorOf} />
@@ -56,6 +57,57 @@ export function UsagePage() {
       </div>
       <LongTerm data={data} />
     </div>
+  )
+}
+
+// ---------- account ----------
+
+const pct = (n: number, total: number) => `${Math.round((n / total) * 100)}%`
+
+/** Who this profile is signed in as, where its requests go, and who actually answered in the last 30 days. */
+export function AccountCard({ account }: { account: AccountView }) {
+  const v = account.via30d
+  const total = v.anthropic + v.vertex + v.other
+  const parts = [
+    v.anthropic && `${pct(v.anthropic, total)} Anthropic`,
+    v.vertex && `${pct(v.vertex, total)} Google Vertex AI`,
+    v.other && `${pct(v.other, total)} other`,
+  ].filter(Boolean)
+  return (
+    <Card className="gap-0 py-4">
+      <CardContent className="grid gap-4 text-sm sm:grid-cols-3">
+        <div className="flex items-start gap-2">
+          <UserCheck className="mt-0.5 size-4 shrink-0 text-primary" />
+          <div>
+            <div className="text-muted-foreground">Signed in</div>
+            <div className="font-medium">
+              {account.signedIn ? [account.plan ?? 'Claude account', account.role].filter(Boolean).join(' · ') : 'No Claude account'}
+            </div>
+          </div>
+        </div>
+        <div className="flex items-start gap-2">
+          <Server className="mt-0.5 size-4 shrink-0 text-primary" />
+          <div>
+            <div className="text-muted-foreground">Requests go to</div>
+            <div className="font-medium">
+              {account.provider === 'subscription' ? 'Anthropic (subscription)' : account.providerLabel}
+              {account.region && <span className="font-normal text-muted-foreground"> · region {account.region}</span>}
+            </div>
+            {account.signedIn && !account.hasPlanLimits && account.provider !== 'unknown' && (
+              <div className="text-xs text-muted-foreground">The Claude login isn't used for requests in this profile.</div>
+            )}
+          </div>
+        </div>
+        <div className="flex items-start gap-2">
+          <History className="mt-0.5 size-4 shrink-0 text-primary" />
+          <div>
+            <div className="text-muted-foreground">Answered by, last 30 days</div>
+            <div className="font-medium">{total ? parts.join(' · ') : 'No replies yet'}</div>
+            {total > 0 && <div className="text-xs text-muted-foreground">{total.toLocaleString()} replies, from their request ids</div>}
+          </div>
+        </div>
+      </CardContent>
+    </Card>
   )
 }
 
@@ -85,9 +137,27 @@ function statusPrompt(root: string) {
  * Plan limit meters. `compact` (Overview) links to the Usage page for setup instead of showing the whole prompt,
  * and links its title there.
  */
-export function Limits({ limits, compact = false }: { limits: UsageView['limits']; compact?: boolean }) {
+export function Limits({ limits, account, compact = false }: { limits: UsageView['limits']; account: AccountView; compact?: boolean }) {
   const { profile } = useProfile()
   const [copied, setCopied] = useState(false)
+  // Only Claude subscriptions have 5-hour and weekly limits; API keys and cloud platforms are billed per use.
+  if (!account.hasPlanLimits && account.provider !== 'unknown') {
+    return (
+      <Card>
+        <CardContent className="flex flex-wrap items-center gap-3">
+          <Gauge className="size-4 text-primary" />
+          <span className="text-sm">
+            <span className="font-medium">No plan limits</span>
+            <span className="text-muted-foreground">
+              {' '}
+              · This profile uses {account.providerLabel}, which is billed per use. There are no 5-hour or weekly session limits.
+              {compact ? ' See the estimated cost on the Usage page.' : ' The costs below estimate what it is billed.'}
+            </span>
+          </span>
+        </CardContent>
+      </Card>
+    )
+  }
   if (!limits && compact) {
     return (
       <Card>
@@ -224,14 +294,32 @@ function Periods({ data }: { data: UsageView }) {
         </Tabs>
         <span className="text-xs text-muted-foreground">Tokens include sub-agents. Prompts are what you typed.</span>
       </div>
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+        <Stat label="Estimated cost" value={formatUSD(v.tokens.costUSD)} note={v.tokens.unpriced ? `${v.tokens.unpriced} replies not priced` : 'at API list prices'} />
         <Stat label="Prompts" value={v.prompts.toLocaleString()} />
         <Stat label="Sessions" value={String(v.sessions)} note="with activity" />
         <Stat label="Output tokens" value={formatTokens(v.tokens.output)} note={`${v.tokens.replies.toLocaleString()} replies`} />
         <Stat label="Input tokens" value={formatTokens(v.tokens.input + v.tokens.cacheRead + v.tokens.cacheWrite)} note={`${formatTokens(v.tokens.cacheRead)} read from cache`} />
         <Stat label="Most used model" value={modelName(v.topModel)} note="by output tokens" />
       </div>
+      <CostNote account={data.account} checked={data.pricesChecked} />
     </section>
+  )
+}
+
+/** The small print under every cost on the page. */
+export function CostNote({ account, checked }: { account: AccountView; checked: string }) {
+  const when = new Date(`${checked}T12:00:00`).toLocaleDateString(undefined, { dateStyle: 'medium' })
+  return (
+    <p className="text-xs text-muted-foreground">
+      Costs are estimates: tokens × Anthropic's list prices (checked {when}).{' '}
+      {account.provider === 'subscription'
+        ? 'Your subscription is a flat fee, so this is what the same use would cost on the API, not what you pay.'
+        : account.provider === 'vertex' || account.provider === 'bedrock'
+          ? `${account.providerLabel} sets its own prices; regional endpoints cost about 10% more than global ones.`
+          : ''}{' '}
+      Discounts and taxes aren't included.
+    </p>
   )
 }
 
@@ -331,6 +419,7 @@ function TokensChart({ data, colorOf }: { data: UsageView; colorOf: Map<string, 
           </div>
         ))}
         {!Object.keys(d.output).length && <div>No replies</div>}
+        {d.costUSD > 0 && <div className="pt-0.5">Est. cost {formatUSD(d.costUSD)}</div>}
       </div>
     ),
   }))
@@ -353,6 +442,7 @@ function ModelTable({ data, colorOf }: { data: UsageView; colorOf: Map<string, s
               <TableHead>Model</TableHead>
               <TableHead className="text-right">Output</TableHead>
               <TableHead className="text-right">Input + cache</TableHead>
+              <TableHead className="text-right">Est. cost</TableHead>
               <TableHead className="text-right">Share</TableHead>
             </TableRow>
           </TableHeader>
@@ -367,6 +457,7 @@ function ModelTable({ data, colorOf }: { data: UsageView; colorOf: Map<string, s
                 </TableCell>
                 <TableCell className="text-right tabular-nums">{formatTokens(m.output)}</TableCell>
                 <TableCell className="text-right text-muted-foreground tabular-nums">{formatTokens(m.input + m.cacheRead + m.cacheWrite)}</TableCell>
+                <TableCell className="text-right tabular-nums">{m.unpriced && !m.costUSD ? '—' : formatUSD(m.costUSD)}</TableCell>
                 <TableCell className="text-right tabular-nums">{Math.round((m.output / total) * 100)}%</TableCell>
               </TableRow>
             ))}
@@ -411,7 +502,7 @@ function HoursChart({ hours }: { hours: number[] }) {
 
 function TopSessions({ data }: { data: UsageView }) {
   return (
-    <ChartCard title="Heaviest sessions" description="Last 30 days, by output tokens">
+    <ChartCard title="Heaviest sessions" description="Last 30 days, by output tokens, with estimated cost">
       <ul className="divide-y">
         {data.topSessions.map((s) => (
           <li key={s.id}>
@@ -419,7 +510,7 @@ function TopSessions({ data }: { data: UsageView }) {
               <MessagesSquare className="size-4 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate text-sm">{s.title}</span>
               <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                {formatTokens(s.tokens.output)} out · {s.cwd?.split('/').filter(Boolean).pop()} · {s.lastAt ? shortDate(localDate(s.lastAt)) : ''}
+                {formatUSD(s.tokens.costUSD)} · {formatTokens(s.tokens.output)} out · {s.cwd?.split('/').filter(Boolean).pop()} · {s.lastAt ? shortDate(localDate(s.lastAt)) : ''}
               </span>
             </Link>
           </li>
@@ -472,7 +563,7 @@ function LongTerm({ data }: { data: UsageView }) {
         <div className="space-y-3">
           <p className="text-sm">
             Since {lt.firstSessionDate ? formatDate(Date.parse(lt.firstSessionDate)) : '—'}: {lt.totalSessions?.toLocaleString() ?? '—'} sessions,{' '}
-            {lt.totalMessages?.toLocaleString() ?? '—'} messages.{' '}
+            {lt.totalMessages?.toLocaleString() ?? '—'} messages, about {formatUSD(lt.models.reduce((n, m) => n + m.costUSD, 0))} at API list prices.{' '}
             <span className={cn('text-muted-foreground')}>Last updated {lt.lastComputed ?? 'never'}.</span>
           </p>
           <Table>
@@ -481,6 +572,7 @@ function LongTerm({ data }: { data: UsageView }) {
                 <TableHead>Model</TableHead>
                 <TableHead className="text-right">Output</TableHead>
                 <TableHead className="text-right">Input + cache</TableHead>
+                <TableHead className="text-right">Est. cost</TableHead>
                 <TableHead className="text-right">Share</TableHead>
               </TableRow>
             </TableHeader>
@@ -490,11 +582,13 @@ function LongTerm({ data }: { data: UsageView }) {
                   <TableCell>{modelName(m.model)}</TableCell>
                   <TableCell className="text-right tabular-nums">{formatTokens(m.output)}</TableCell>
                   <TableCell className="text-right text-muted-foreground tabular-nums">{formatTokens(m.input + m.cacheRead + m.cacheWrite)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{m.unpriced ? '—' : formatUSD(m.costUSD)}</TableCell>
                   <TableCell className="text-right tabular-nums">{Math.round((m.output / total) * 100)}%</TableCell>
                 </TableRow>
               ))}
             </TableBody>
           </Table>
+          <p className="text-xs text-muted-foreground">Estimated the same way as above. Claude's totals don't say how long cache entries were kept, so all cache writes are priced as 5-minute writes.</p>
         </div>
       ) : (
         <p className="text-sm text-muted-foreground">

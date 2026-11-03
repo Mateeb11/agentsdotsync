@@ -190,6 +190,22 @@ export interface TokenCounts {
   cacheRead: number
   cacheWrite: number
   replies: number
+  costUSD: number
+  unpriced: number
+  via: { anthropic: number; vertex: number; other: number }
+}
+
+export type ProviderId = 'subscription' | 'api-key' | 'vertex' | 'bedrock' | 'foundry' | 'gateway' | 'unknown'
+
+export interface AccountView {
+  provider: ProviderId
+  providerLabel: string
+  region: string | null
+  hasPlanLimits: boolean
+  signedIn: boolean
+  plan: string | null
+  role: string | null
+  via30d: TokenCounts['via']
 }
 
 export interface UsagePeriod {
@@ -200,11 +216,13 @@ export interface UsagePeriod {
 }
 
 export interface UsageView {
+  account: AccountView
+  pricesChecked: string
   limits: { file: string; fetchedAt: number | null; windows: { id: 'five' | 'seven' | 'scoped'; label: string; pct: number | null; resetsAt: number | null }[] } | null
   today: UsagePeriod
   week: UsagePeriod
   month: UsagePeriod
-  daily: { date: string; prompts: number; sessions: number; output: Record<string, number> }[]
+  daily: { date: string; prompts: number; sessions: number; costUSD: number; output: Record<string, number> }[]
   models: (TokenCounts & { model: string })[]
   hours: number[]
   projects: { path: string; prompts: number }[]
