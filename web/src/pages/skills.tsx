@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
-import { File, Folder, Link2, Search, Sparkles, Unlink } from 'lucide-react'
+import { File, Folder, FolderTree, Link2, Search, Sparkles, Unlink } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { MarkdownDoc } from '@/components/markdown-doc'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -105,6 +106,16 @@ function SkillDetail({ skill }: { skill: Skill }) {
         <div className="flex items-center gap-2">
           <CardTitle className="text-base">{skill.name}</CardTitle>
           {skill.isSymlink && <LinkBadge skill={skill} />}
+          {!skill.brokenLink && (
+            <Button
+              size="sm"
+              variant="outline"
+              className={cn('gap-1.5', !skill.isSymlink && 'ml-auto')}
+              render={<Link to={`/explorer?path=${encodeURIComponent(`${skill.relPath}/SKILL.md`)}`} />}
+            >
+              <FolderTree className="size-4" /> Open in Explorer
+            </Button>
+          )}
         </div>
         <p className="text-xs text-muted-foreground">
           ~/.claude/{skill.relPath}
@@ -122,7 +133,12 @@ function SkillDetail({ skill }: { skill: Skill }) {
           {doc.data?.kind === 'markdown' && <MarkdownDoc text={doc.data.text} frontmatter={doc.data.frontmatter} truncated={doc.data.truncated} />}
           {files.data && files.data.length > 0 && (
             <div>
-              <h3 className="mb-2 text-sm font-medium">Files</h3>
+              <div className="mb-2 flex items-center justify-between">
+                <h3 className="text-sm font-medium">Files</h3>
+                <Button size="sm" variant="ghost" className="gap-1.5" render={<Link to={`/explorer?path=${encodeURIComponent(`${skill.relPath}/SKILL.md`)}`} />}>
+                  <FolderTree className="size-4" /> Read all files in Explorer
+                </Button>
+              </div>
               <ul className="divide-y rounded-lg border text-sm">
                 {files.data.map((f) => (
                   <li key={f.relPath} className="flex items-center gap-2 px-3 py-1.5">
@@ -132,7 +148,7 @@ function SkillDetail({ skill }: { skill: Skill }) {
                   </li>
                 ))}
               </ul>
-              <p className="mt-2 text-xs text-muted-foreground">Open the Explorer to read the other files.</p>
+
             </div>
           )}
         </CardContent>

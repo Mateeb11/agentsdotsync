@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { ChevronRight, File, Folder, Link2, Lock, Unlink } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { CategoryBadge } from '@/components/category-badge'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -16,6 +17,9 @@ import { cn } from '@/lib/utils'
 export function ExplorerPage() {
   const { provider, profile } = useProfile()
   const [selected, setSelected] = useState<Entry | null>(null)
+  // ?path=skills/x/SKILL.md opens the folders on the way and selects that file (links from other pages).
+  const [params] = useSearchParams()
+  const target = params.get('path') ?? undefined
   if (!profile) return null
   return (
     <div className="grid h-[calc(100vh-7rem)] gap-4 lg:grid-cols-[minmax(320px,2fr)_3fr]">
@@ -25,7 +29,7 @@ export function ExplorerPage() {
         </CardHeader>
         <ScrollArea className="min-h-0 flex-1">
           <div className="p-2">
-            <TreeLevel provider={provider} profile={profile.id} path="" depth={0} selected={selected} onSelect={setSelected} />
+            <TreeLevel key={target} provider={provider} profile={profile.id} path="" depth={0} selected={selected} onSelect={setSelected} target={target} />
           </div>
         </ScrollArea>
       </Card>
@@ -42,7 +46,9 @@ export function ExplorerPage() {
   )
 }
 
-function TreeLevel(props: { provider: string; profile: string; path: string; depth: number; selected: Entry | null; onSelect: (e: Entry) => void }) {
+type TreeProps = { provider: string; profile: string; depth: number; selected: Entry | null; onSelect: (e: Entry) => void; target?: string }
+
+function TreeLevel(props: TreeProps & { path: string }) {
   const { data, isLoading, error } = useQuery({
     queryKey: ['tree', props.provider, props.profile, props.path],
     queryFn: () => api.tree(props.provider, props.profile, props.path),
@@ -59,14 +65,24 @@ function TreeLevel(props: { provider: string; profile: string; path: string; dep
   )
 }
 
-function TreeRow(props: { provider: string; profile: string; depth: number; entry: Entry; selected: Entry | null; onSelect: (e: Entry) => void }) {
-  const { entry: e, depth } = props
-  const [open, setOpen] = useState(false)
+function TreeRow(props: TreeProps & { entry: Entry }) {
+  const { entry: e, depth, target, onSelect } = props
+  const [open, setOpen] = useState(() => !!target && target.startsWith(`${e.relPath}/`))
+  const ref = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!target || e.relPath !== target) return
+    if (e.isDir) setOpen(true)
+    else onSelect(e)
+    ref.current?.scrollIntoView({ block: 'center' })
+    // Only when the target or this row's path changes, not on every refetch of the folder.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target, e.relPath])
   const active = props.selected?.relPath === e.relPath
   const Icon = e.brokenLink ? Unlink : e.category === 'secret' ? Lock : e.isDir ? Folder : File
   return (
     <li>
       <button
+        ref={ref}
         type="button"
         onClick={() => (e.isDir ? setOpen(!open) : props.onSelect(e))}
         className={cn(
