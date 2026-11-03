@@ -630,15 +630,101 @@ export async function knownSkills(profile: Profile, entries: { skills?: CountsBy
   return known
 }
 
+/** A tool result whose call was in an earlier batch of lines (live view: the client patches the call it already has). */
+export interface ToolResultPatch {
+  id: string
+  result: string
+  isError: boolean
+}
+
+/**
+ * Turns transcript records into the conversation view's items, masking secrets (redactText) on the way. Used for whole
+ * files (readSession) and for lines arriving live from another device, so both go through the same parse + redaction.
+ */
+export class SessionItemBuilder {
+  readonly items: SessionItem[] = []
+  /** Results for tool calls not seen by this builder. */
+  readonly orphanResults: ToolResultPatch[] = []
+  thinkingBlocks = 0
+  aiTitle: string | null = null
+  firstPrompt: string | null = null
+  cwd: string | null = null
+  model: string | null = null
+  startedAt: number | null = null
+  lastAt: number | null = null
+  private readonly tools = new Map<string, Extract<SessionItem, { kind: 'tool' }>>()
+
+  /** Adds JSONL lines; lines that don't parse are skipped. */
+  addLines(lines: Iterable<string>) {
+    for (const line of lines) {
+      if (!line) continue
+      try {
+        const r = JSON.parse(line)
+        if (r && typeof r === 'object' && !Array.isArray(r)) this.add(r as Rec)
+      } catch {
+        // damaged line
+      }
+    }
+  }
+
+  add(r: Rec) {
+    if (r.isSidechain) return
+    const at = ts(r)
+    if (at !== null) {
+      this.startedAt ??= at
+      this.lastAt = at
+    }
+    if (typeof r.cwd === 'string') this.cwd ??= r.cwd
+    if (r.type === 'ai-title' && typeof r.aiTitle === 'string') this.aiTitle = r.aiTitle
+    if (r.type === 'assistant') {
+      const msg = message(r)
+      if (msg?.model && msg.model !== '<synthetic>') this.model = msg.model
+      for (const b of blocks(msg?.content)) {
+        if (b.type === 'thinking' || b.type === 'redacted_thinking') this.thinkingBlocks++
+        else if (b.type === 'text' && b.text?.trim()) this.items.push({ kind: 'text', text: redactText(b.text), at, model: msg?.model ?? null })
+        else if (b.type === 'tool_use') {
+          const item = { kind: 'tool' as const, id: b.id ?? '', name: b.name ?? 'tool', input: redactText(clip(toolInput(b.input), TOOL_INPUT_CHARS)), result: null, isError: false, at }
+          this.tools.set(item.id, item)
+          this.items.push(item)
+        }
+      }
+    } else if (r.type === 'user') {
+      const u = classifyUser(r)
+      if (u.kind === 'prompt') {
+        this.firstPrompt ??= u.text
+        this.items.push({ kind: 'prompt', text: redactText(u.text), at, command: u.command })
+      } else if (u.kind === 'event') this.items.push({ kind: 'event', label: u.label, text: u.text ? redactText(clip(u.text, TOOL_RESULT_CHARS)) : undefined, at })
+      else if (u.kind === 'tool-results') {
+        for (const b of u.results) {
+          const result = redactText(clip(resultText(b.content), TOOL_RESULT_CHARS))
+          const t = this.tools.get(b.tool_use_id ?? '')
+          if (!t) {
+            if (b.tool_use_id) this.orphanResults.push({ id: b.tool_use_id, result, isError: !!b.is_error })
+            continue
+          }
+          t.result = result
+          t.isError = !!b.is_error
+        }
+      }
+    } else if (r.type === 'system' && r.subtype === 'compact_boundary') {
+      this.items.push({ kind: 'event', label: 'Conversation compacted', at })
+    }
+  }
+
+  /** The title the session list would show (masked). */
+  get title(): string | null {
+    const t = this.aiTitle ?? (this.firstPrompt ? this.firstPrompt.replace(/\s+/g, ' ').slice(0, 120) : null)
+    return t ? redactText(t) : null
+  }
+}
+
 export async function readSession(profile: Profile, projectDir: string, id: string): Promise<SessionDetail | null> {
   if (!SESSION_FILE.test(`${id}.jsonl`) || projectDir.includes('/') || projectDir.includes('..')) return null
   const file = path.join(profile.root, 'projects', projectDir, `${id}.jsonl`)
   const st = await stat(file).catch(() => null)
   if (!st) return null
 
-  const items: SessionItem[] = []
-  const tools = new Map<string, Extract<SessionItem, { kind: 'tool' }>>()
-  let thinkingBlocks = 0
+  const builder = new SessionItemBuilder()
   const context: ContextPoint[] = []
   const compactions: Compaction[] = []
   const seenContext = new Set<string>()
@@ -647,35 +733,9 @@ export async function readSession(profile: Profile, projectDir: string, id: stri
     if (c) context.push({ at: ts(r), tokens: c.tokens })
     const compaction = compactionOf(r)
     if (compaction) compactions.push(compaction)
-    if (r.isSidechain) continue
-    const at = ts(r)
-    if (r.type === 'assistant') {
-      const msg = message(r)
-      for (const b of blocks(msg?.content)) {
-        if (b.type === 'thinking' || b.type === 'redacted_thinking') thinkingBlocks++
-        else if (b.type === 'text' && b.text?.trim()) items.push({ kind: 'text', text: redactText(b.text), at, model: msg?.model ?? null })
-        else if (b.type === 'tool_use') {
-          const item = { kind: 'tool' as const, id: b.id ?? '', name: b.name ?? 'tool', input: redactText(clip(toolInput(b.input), TOOL_INPUT_CHARS)), result: null, isError: false, at }
-          tools.set(item.id, item)
-          items.push(item)
-        }
-      }
-    } else if (r.type === 'user') {
-      const u = classifyUser(r)
-      if (u.kind === 'prompt') items.push({ kind: 'prompt', text: redactText(u.text), at, command: u.command })
-      else if (u.kind === 'event') items.push({ kind: 'event', label: u.label, text: u.text ? redactText(clip(u.text, TOOL_RESULT_CHARS)) : undefined, at })
-      else if (u.kind === 'tool-results') {
-        for (const b of u.results) {
-          const t = tools.get(b.tool_use_id ?? '')
-          if (!t) continue
-          t.result = redactText(clip(resultText(b.content), TOOL_RESULT_CHARS))
-          t.isError = !!b.is_error
-        }
-      }
-    } else if (r.type === 'system' && r.subtype === 'compact_boundary') {
-      items.push({ kind: 'event', label: 'Conversation compacted', at })
-    }
+    builder.add(r)
   }
+  const { items, thinkingBlocks } = builder
 
   const entries = await buildIndex(profile)
   const summary = entries[`${projectDir}/${id}.jsonl`]?.summary ?? (await summarize(file, projectDir, st.size, st.mtimeMs)).summary

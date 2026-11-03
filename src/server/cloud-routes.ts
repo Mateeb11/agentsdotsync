@@ -4,19 +4,22 @@
 
 import type { Context, Hono } from 'hono'
 import { readFile } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { cacheDir as defaultCacheDir } from '../core/index-cache.js'
 import type { Profile } from '../core/provider.js'
 import { type Settings, updateSettings } from '../core/settings.js'
 import { RecoveryWordsError, WrongSecretError } from '../core/sync/crypto.js'
-import { AlreadySetUpError, type EngineOptions, LockedError, NotSetUpError, PreviewExpiredError, type SyncEngine, type SyncPreview, cloudNameFor, createSyncEngine } from '../core/sync/engine.js'
+import { SessionItemBuilder } from '../core/providers/claude/sessions.js'
+import { AlreadySetUpError, ConfirmationError, type EngineOptions, LockedError, MigrationInProgressError, NotEncryptedError, NotSetUpError, PreviewExpiredError, type SyncEngine, type SyncPreview, cloudNameFor, createSyncEngine } from '../core/sync/engine.js'
 import { FolderStorage } from '../core/sync/folder-storage.js'
 import { detectCloudFolders } from '../core/sync/folders.js'
 import { type KeyStore, KeychainUnavailableError, systemKeyStore } from '../core/sync/keychain.js'
 import { KeysMissingError, changePassphrase, newRecoveryKey, pickConfirmIndexes, unlockFromDevice } from '../core/sync/keys.js'
 import { SyncBusyError } from '../core/sync/lock.js'
 import { readMeta } from '../core/sync/meta.js'
-import { parentSessionOf, sessionIdOf } from '../core/sync/paths.js'
+import { fromLogical, parentSessionOf, sessionIdOf, untemplateHome } from '../core/sync/paths.js'
+import { NotArrivedError } from '../core/sync/manifest.js'
 import { stateFile } from '../core/sync/state.js'
 import type { StorageAdapter } from '../core/sync/storage.js'
 
@@ -56,6 +59,10 @@ function fail(c: Context, e: unknown) {
   if (e instanceof KeysMissingError) return c.json({ error: msg, code: 'keys-missing' }, 409)
   if (e instanceof KeychainUnavailableError) return c.json({ error: msg, code: 'keychain' }, 500)
   if (e instanceof SyncBusyError) return c.json({ error: msg, code: 'busy' }, 409)
+  if (e instanceof MigrationInProgressError) return c.json({ error: msg, code: 'migrating', migrating: e.migrating }, 409)
+  if (e instanceof ConfirmationError) return c.json({ error: msg, code: 'confirm', expected: e.expected }, 400)
+  if (e instanceof NotEncryptedError) return c.json({ error: msg, code: 'not-encrypted' }, 400)
+  if (e instanceof NotArrivedError) return c.json({ error: 'That part of the session has not arrived in the cloud folder yet. Try again shortly.', code: 'not-arrived' }, 409)
   return c.json({ error: msg }, 500)
 }
 
@@ -64,6 +71,23 @@ const body = async (c: Context): Promise<Record<string, unknown>> => {
   return b && typeof b === 'object' && !Array.isArray(b) ? (b as Record<string, unknown>) : {}
 }
 const str = (v: unknown) => (typeof v === 'string' ? v : undefined)
+
+/** Like fail(), but a plain Error from the engine ("Sync is already encrypted.", "Not a device id.") is the caller's: 400. */
+function failUser(c: Context, e: unknown) {
+  if (e instanceof Error && e.constructor === Error && !('code' in e)) return c.json({ error: e.message }, 400)
+  return fail(c, e)
+}
+
+const TAILS_EVERY_MS = 15_000
+const SESSION_ID = /^[0-9A-Za-z_-]{1,64}$/
+
+/** `project:$HOME/Code/app//<id>.jsonl` → the project path and Claude's folder name for it on this machine. */
+function whereOf(name: string, home: string): { projectPath: string | null; projectDir: string | null } {
+  const rel = fromLogical(name, home)
+  const projectDir = rel?.match(/^projects\/([^/]+)\//)?.[1] ?? null
+  const m = name.match(/^project:(.+?)\/\//)
+  return { projectPath: m ? untemplateHome(m[1]!, home) : null, projectDir }
+}
 
 export function registerCloudRoutes(app: Hono, ctx: CloudRouteContext) {
   const keyStore = ctx.sync?.keyStore ?? systemKeyStore()
@@ -98,6 +122,7 @@ export function registerCloudRoutes(app: Hono, ctx: CloudRouteContext) {
     const { mode, folder: f, deviceName } = ctx.settings().cloud
     const folders = detectCloudFolders(ctx.home).map((d) => d.path)
     const status = mode === 'folder' && f ? await engine.getStatus(f) : null
+    if (status?.setUp && status.unlocked) void writeTails()
     return c.json({ mode, folder: f, deviceName, detected: folders, status, minPassphrase: MIN_PASSPHRASE })
   })
 
@@ -253,6 +278,179 @@ export function registerCloudRoutes(app: Hono, ctx: CloudRouteContext) {
       return c.json({ setUp: true, lastSyncAt, sessions })
     } catch {
       return empty
+    }
+  })
+  // ---------- M5: encryption switch, start over, clean up, forget a device ----------
+
+  // Turns encryption on ({to:'encrypted', passphrase}) or off ({to:'plain', confirm:'DECRYPT', passphrase?}). Calling it
+  // again continues an interrupted switch. Returns the new recovery words (once) when turning encryption on.
+  app.post('/api/cloud/encryption', async (c) => {
+    try {
+      const b = await body(c)
+      const to = str(b.to)
+      if (to !== 'encrypted' && to !== 'plain') throw new HttpError(400, "Choose 'encrypted' or 'plain'.")
+      const f = folder()
+      const meta = await readMeta(storageFor(f))
+      if (!meta) throw new NotSetUpError()
+      const resuming = !!meta.migrating
+      let passphrase = str(b.passphrase) || undefined
+      if (to === 'encrypted' && !resuming) passphrase = checkPassphrase(passphrase)
+      const r = await engine.switchEncryption({ folder: f, to, passphrase, confirm: str(b.confirm) })
+      lastPreview = null
+      return c.json({ ...r, confirmIndexes: r.recoveryWords ? pickConfirmIndexes(3, r.recoveryWords.length) : [] })
+    } catch (e) {
+      return failUser(c, e)
+    }
+  })
+
+  // Finishes a switch this device started once the other devices have followed; {force:true} stops waiting for them.
+  // Without force it also serves as "check again": it returns the devices still pending.
+  app.post('/api/cloud/encryption/finish', async (c) => {
+    try {
+      const b = await body(c)
+      const r = await engine.finishEncryptionSwitch({ folder: folder(), force: b.force === true })
+      lastPreview = null
+      return c.json(r)
+    } catch (e) {
+      return failUser(c, e)
+    }
+  })
+
+  // Empties the AgentsDotSync folder in the cloud (sync can then be set up again from local files). Local files stay.
+  app.post('/api/cloud/start-over', async (c) => {
+    try {
+      const b = await body(c)
+      const r = await engine.startOver({ folder: folder(), confirm: str(b.confirm) ?? '' })
+      lastPreview = null
+      return c.json(r)
+    } catch (e) {
+      return failUser(c, e)
+    }
+  })
+
+  app.post('/api/sync/cleanup/preview', async (c) => {
+    try {
+      return c.json(await engine.cleanupPreview({ folder: folder() }))
+    } catch (e) {
+      return failUser(c, e)
+    }
+  })
+
+  app.post('/api/sync/cleanup', async (c) => {
+    try {
+      const id = str((await body(c)).previewId)
+      if (!id) throw new HttpError(400, 'previewId is required.')
+      return c.json(await engine.cleanup({ folder: folder(), previewId: id }))
+    } catch (e) {
+      return failUser(c, e)
+    }
+  })
+
+  app.post('/api/sync/devices/:id/forget', async (c) => {
+    try {
+      const b = await body(c)
+      const r = await engine.forgetDevice({ folder: folder(), deviceId: c.req.param('id'), undo: b.undo === true })
+      lastPreview = null
+      return c.json(r)
+    } catch (e) {
+      return failUser(c, e)
+    }
+  })
+
+  // ---------- M7: live view of sessions open on other devices ----------
+
+  /** This device's open sessions → tails/ (at most every 15 s while the UI is open). Never throws. */
+  let tailsAt = 0
+  type TailsOutcome = { written: number; skipped: number; paused: boolean } | { skipped: string } | { error: string }
+  let tailsRun: Promise<TailsOutcome> | null = null
+  function writeTails(): Promise<TailsOutcome> {
+    const { mode, folder: f, profileMap } = ctx.settings().cloud
+    if (mode !== 'folder' || !f) return Promise.resolve({ skipped: 'no-folder' })
+    if (tailsRun) return tailsRun
+    if (Date.now() - tailsAt < (ctx.sync?.tailIntervalMs ?? TAILS_EVERY_MS)) return Promise.resolve({ skipped: 'recent' })
+    tailsAt = Date.now()
+    tailsRun = (async () => {
+      const meta = await readMeta(storageFor(f)).catch(() => null)
+      if (!meta) return { skipped: 'not-set-up' }
+      const r = await engine.writeTails({ folder: f, profiles: await ctx.profiles(), profileMap })
+      return { written: r.written.length, skipped: r.skipped, paused: r.paused }
+    })()
+      .catch((e: unknown): TailsOutcome => ({ error: e instanceof Error ? e.message : String(e) }))
+      .finally(() => {
+        tailsRun = null
+      })
+    return tailsRun
+  }
+
+  app.post('/api/sync/tails', async (c) => {
+    return c.json(await writeTails())
+  })
+
+  /** Cloud profile name of a local profile id, or null. */
+  async function cloudOf(profileId: string | undefined) {
+    const profile = (await ctx.profiles()).find((p) => p.id === profileId)
+    return profile ? cloudNameFor(profile, ctx.settings().cloud.profileMap) : null
+  }
+  const home = () => ctx.home ?? os.homedir()
+  /** Titles of other devices' open sessions, read once per session (the first prompt rarely changes). */
+  const titles = new Map<string, string | null>()
+
+  // Sessions open on other devices (from their tail files). Empty, not an error, when sync isn't set up or is locked.
+  app.get('/api/sync/live', async (c) => {
+    const { mode, folder: f } = ctx.settings().cloud
+    const empty = (error: string | null = null) => c.json({ setUp: false, sessions: [], error })
+    if (mode !== 'folder' || !f) return empty()
+    void writeTails()
+    try {
+      const cloud = await cloudOf(c.req.query('profile'))
+      if (!cloud) return empty()
+      const self = (await engine.getStatus(f)).device.id
+      const live = (await engine.liveSessions({ folder: f, profile: cloud })).filter((s) => s.device.id !== self && s.sessionId)
+      const sessions = []
+      for (const s of live) {
+        const k = `${s.device.id}:${s.name}`
+        if (!titles.has(k)) {
+          const r = await engine.liveRead({ folder: f, profile: cloud, logicalName: s.name, fromDevice: s.device.id }).catch(() => null)
+          const b = new SessionItemBuilder()
+          if (r) b.addLines(r.lines)
+          if (r) titles.set(k, b.title)
+        }
+        sessions.push({ ...s, ...whereOf(s.name, home()), title: titles.get(k) ?? null })
+      }
+      sessions.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
+      return c.json({ setUp: true, sessions, error: null })
+    } catch (e) {
+      return empty(e instanceof Error ? e.message : String(e))
+    }
+  })
+
+  // New lines of a session open on another device since byte `since`, parsed and masked like the conversation view.
+  app.get('/api/sync/live/:profile/:session', async (c) => {
+    try {
+      const f = folder()
+      const cloud = await cloudOf(c.req.param('profile'))
+      if (!cloud) throw new HttpError(400, 'Unknown profile.')
+      const sessionId = c.req.param('session')
+      if (!SESSION_ID.test(sessionId)) throw new HttpError(400, 'Not a session id.')
+      const device = c.req.query('device') || undefined
+      const since = Number(c.req.query('since') ?? 0)
+      const r = await engine.liveRead({ folder: f, profile: cloud, sessionId, fromDevice: device, since: Number.isFinite(since) ? since : 0 })
+      const b = new SessionItemBuilder()
+      b.addLines(r.lines)
+      return c.json({
+        device: r.device,
+        live: r.live,
+        updatedAt: r.updatedAt,
+        nextPos: r.nextPos,
+        reset: r.reset,
+        ...whereOf(r.name, home()),
+        items: b.items,
+        toolResults: b.orphanResults,
+        thinkingBlocks: b.thinkingBlocks,
+        info: { title: b.title, cwd: b.cwd, model: b.model, startedAt: b.startedAt, lastAt: b.lastAt },
+      })
+    } catch (e) {
+      return failUser(c, e)
     }
   })
 }
