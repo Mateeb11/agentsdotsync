@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Brain, ChevronRight, FolderOpen, FolderX, MonitorDot, Search, TerminalSquare } from 'lucide-react'
+import { Brain, ChevronRight, FolderOpen, FolderX, History, MonitorDot, Search, TerminalSquare } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { OpenInMenu } from '@/components/open-in-menu'
@@ -13,6 +13,7 @@ import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { api, type LiveSession, type ProjectGroup } from '@/lib/api'
 import { duration, formatBytes, formatCost, modelName, timeAgo } from '@/lib/format'
 import { useLive } from '@/lib/live'
@@ -61,6 +62,7 @@ export function SessionsPage() {
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       <LivePanel live={live} loading={liveLoading} sessionDirs={sessionDirs} />
+      <EndedPanel groups={withSessions} stateOf={stateOf} loading={isLoading} />
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative w-full max-w-sm">
@@ -135,6 +137,68 @@ function EmptyProjectCard({ group }: { group: ProjectGroup }) {
           <span>· last used {timeAgo(group.lastAt)}</span>
         </div>
       </div>
+    </Card>
+  )
+}
+
+const ENDED_WINDOWS = [24, 48, 72] as const
+const HOUR = 60 * 60 * 1000
+
+/** Sessions not open on this machine whose last activity falls in the chosen window, newest first. */
+function EndedPanel({ groups, stateOf, loading }: { groups: ProjectGroup[]; stateOf: ReturnType<typeof useLive>['stateOf']; loading: boolean }) {
+  const [hours, setHours] = useState<(typeof ENDED_WINDOWS)[number]>(24)
+  const ended = useMemo(() => {
+    const since = Date.now() - hours * HOUR
+    return groups
+      .flatMap((g) => g.sessions.map((s) => ({ s, dir: g.dir, project: g.path })))
+      .filter(({ s }) => stateOf(s.id) === 'ended' && (s.lastAt ?? 0) >= since)
+      .sort((a, b) => (b.s.lastAt ?? 0) - (a.s.lastAt ?? 0))
+  }, [groups, stateOf, hours])
+
+  return (
+    <Card>
+      <CardHeader className="flex flex-row flex-wrap items-start gap-3">
+        <div className="space-y-1.5">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <History className="size-4 text-primary" />
+            Ended recently
+          </CardTitle>
+          <CardDescription>
+            {loading
+              ? 'Reading your sessions…'
+              : ended.length
+                ? `${ended.length} session${ended.length === 1 ? '' : 's'} closed in the last ${hours} hours`
+                : `No sessions closed in the last ${hours} hours.`}
+          </CardDescription>
+        </div>
+        <Tabs value={String(hours)} onValueChange={(v) => setHours(Number(v) as (typeof ENDED_WINDOWS)[number])} className="ml-auto">
+          <TabsList>
+            {ENDED_WINDOWS.map((h) => (
+              <TabsTrigger key={h} value={String(h)}>
+                {h}h
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+      </CardHeader>
+      {ended.length > 0 && (
+        <CardContent className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {ended.map(({ s, dir, project }) => (
+            <Link key={s.id} to={sessionPath(dir, s.id)}>
+              <div className="h-full rounded-lg border p-3 transition-colors hover:border-primary/40 hover:bg-accent/40">
+                <div className="flex items-center gap-2">
+                  <LiveBadge state="ended" />
+                  <span className="truncate text-sm font-medium">{s.title}</span>
+                </div>
+                <div className="mt-2 truncate text-xs text-muted-foreground">{project}</div>
+                <div className="mt-1 text-xs text-muted-foreground">
+                  last active {timeAgo(s.lastAt)} · {s.prompts} prompt{s.prompts === 1 ? '' : 's'} · {modelName(s.model)}
+                </div>
+              </div>
+            </Link>
+          ))}
+        </CardContent>
+      )}
     </Card>
   )
 }
