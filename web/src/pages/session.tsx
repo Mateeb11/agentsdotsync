@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, Brain, ChevronRight, Copy, Info, Search, User, Wrench, XCircle } from 'lucide-react'
+import { ArrowDownWideNarrow, ArrowLeft, ArrowUpNarrowWide, Brain, ChevronRight, Copy, Info, Search, User, Wrench, XCircle } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -11,6 +11,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { api, type SessionItem } from '@/lib/api'
 import { formatBytes, formatCost, formatDate, modelName } from '@/lib/format'
 import { useLive } from '@/lib/live'
@@ -24,6 +25,7 @@ export function SessionPage() {
   const { provider, profile } = useProfile()
   const { stateOf } = useLive()
   const [query, setQuery] = useState('')
+  const [order, setOrder] = useState<'newest' | 'oldest'>('newest')
   const { data, isLoading, error } = useQuery({
     queryKey: ['session', provider, profile?.id, dir, id],
     queryFn: () => api.session(provider, profile!.id, dir, id),
@@ -31,14 +33,18 @@ export function SessionPage() {
     refetchInterval: stateOf(id) === 'working' ? 5000 : false,
   })
 
+  // Keep each item's position in the conversation as its key, so reordering doesn't remount items.
   const items = useMemo(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean)
-    if (!data || !words.length) return data?.items ?? []
-    return data.items.filter((it) => {
-      const hay = (it.kind === 'tool' ? `${it.name} ${it.input} ${it.result ?? ''}` : it.kind === 'event' ? `${it.label} ${it.text ?? ''}` : it.text).toLowerCase()
-      return words.every((w) => hay.includes(w))
-    })
-  }, [data, query])
+    const all = (data?.items ?? []).map((item, pos) => ({ item, pos }))
+    const matched = words.length
+      ? all.filter(({ item: it }) => {
+          const hay = (it.kind === 'tool' ? `${it.name} ${it.input} ${it.result ?? ''}` : it.kind === 'event' ? `${it.label} ${it.text ?? ''}` : it.text).toLowerCase()
+          return words.every((w) => hay.includes(w))
+        })
+      : all
+    return order === 'newest' ? matched.reverse() : matched
+  }, [data, query, order])
 
   if (isLoading || !profile) return <Skeleton className="mx-auto h-64 max-w-4xl" />
   if (error || !data) return <p className="text-sm text-destructive">{(error as Error | null)?.message ?? 'Session not found'}</p>
@@ -105,11 +111,21 @@ export function SessionPage() {
           {query ? `${items.length} matches` : `${data.items.length} items`}
           {data.thinkingBlocks > 0 && ` · ${data.thinkingBlocks} thinking blocks hidden`}
         </span>
+        <Tabs value={order} onValueChange={(v) => setOrder(v as 'newest' | 'oldest')} className="ml-auto">
+          <TabsList>
+            <TabsTrigger value="newest">
+              <ArrowDownWideNarrow className="size-3.5" /> Newest first
+            </TabsTrigger>
+            <TabsTrigger value="oldest">
+              <ArrowUpNarrowWide className="size-3.5" /> Oldest first
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
       </div>
 
       <div className="space-y-3">
-        {items.map((it, i) => (
-          <Item key={i} item={it} open={!!query} />
+        {items.map(({ item, pos }) => (
+          <Item key={pos} item={item} open={!!query} />
         ))}
         {!items.length && <p className="py-8 text-center text-sm text-muted-foreground">{query ? 'Nothing matches.' : 'This conversation is empty.'}</p>}
       </div>
