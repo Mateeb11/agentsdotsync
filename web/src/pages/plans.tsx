@@ -1,11 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
-import { Brain, ClipboardList, FileX, FolderOpen, FolderTree, MessagesSquare } from 'lucide-react'
+import { Brain, ClipboardList, FileX, FolderOpen, MessagesSquare } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { MarkdownDoc } from '@/components/markdown-doc'
 import { OpenInMenu } from '@/components/open-in-menu'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -141,12 +140,7 @@ function PlanDetail({ plan }: { plan: Plan }) {
             </TooltipTrigger>
             <TooltipContent>{kind.hint}</TooltipContent>
           </Tooltip>
-          {plan.relPath && plan.exists && (
-            <Button size="sm" variant="outline" className="gap-1.5" render={<Link to={`/explorer?path=${encodeURIComponent(plan.relPath)}`} />}>
-              <FolderTree className="size-4" /> Explorer
-            </Button>
-          )}
-          {plan.exists && <OpenInMenu target={{ scope: 'plan', value: plan.id }} path={plan.path} />}
+          {plan.exists && <OpenInMenu target={{ scope: 'plan', value: plan.id }} path={plan.path} explorerPath={plan.relPath ?? undefined} />}
         </div>
         <p className="truncate text-xs text-muted-foreground" title={plan.path}>
           {plan.path}

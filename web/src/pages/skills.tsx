@@ -1,11 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
-import { File, Folder, FolderTree, Link2, Search, Sparkles, Unlink } from 'lucide-react'
+import { File, Folder, Link2, Search, Sparkles, Unlink } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router-dom'
 import { MarkdownDoc } from '@/components/markdown-doc'
 import { OpenInMenu } from '@/components/open-in-menu'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -107,17 +106,14 @@ function SkillDetail({ skill }: { skill: Skill }) {
         <div className="flex items-center gap-2">
           <CardTitle className="text-base">{skill.name}</CardTitle>
           {skill.isSymlink && <LinkBadge skill={skill} />}
-          {!skill.brokenLink && (
-            <Button
-              size="sm"
-              variant="outline"
-              className={cn('gap-1.5', !skill.isSymlink && 'ml-auto')}
-              render={<Link to={`/explorer?path=${encodeURIComponent(`${skill.relPath}/SKILL.md`)}`} />}
-            >
-              <FolderTree className="size-4" /> Explorer
-            </Button>
+          {!skill.brokenLink && profile && (
+            <OpenInMenu
+              target={{ scope: 'file', value: skill.relPath }}
+              path={`${profile.root}/${skill.relPath}`}
+              explorerPath={`${skill.relPath}/SKILL.md`}
+              className={cn(!skill.isSymlink && 'ml-auto')}
+            />
           )}
-          {!skill.brokenLink && profile && <OpenInMenu target={{ scope: 'file', value: skill.relPath }} path={`${profile.root}/${skill.relPath}`} />}
         </div>
         <p className="text-xs text-muted-foreground">
           ~/.claude/{skill.relPath}
@@ -145,7 +141,7 @@ function SkillDetail({ skill }: { skill: Skill }) {
                   </li>
                 ))}
               </ul>
-              <p className="mt-2 text-xs text-muted-foreground">Use the Explorer button above to view all the files.</p>
+              <p className="mt-2 text-xs text-muted-foreground">Use Open in → Explorer above to view all the files.</p>
             </div>
           )}
         </CardContent>

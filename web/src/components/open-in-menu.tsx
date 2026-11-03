@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { ChevronDown, Code2, Copy, FolderOpen, SquareTerminal } from 'lucide-react'
+import { ChevronDown, Code2, Copy, FolderOpen, FolderTree, SquareTerminal } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
@@ -21,9 +22,14 @@ const GROUPS: { kind: Opener['kind']; label: string; icon: typeof FolderOpen }[]
   { kind: 'editor', label: 'Editor', icon: Code2 },
 ]
 
-/** "Open in ▾": reveal in Finder, start a terminal there, or open it in an editor. Nothing is changed. */
-export function OpenInMenu({ target, path, className, size = 'sm' }: { target: OpenTarget; path?: string; className?: string; size?: 'sm' | 'xs' }) {
+/**
+ * "Open in ▾": AgentsDotSync's Explorer (when `explorerPath` is given), Finder, a terminal there, or an editor.
+ * Nothing is changed.
+ */
+export function OpenInMenu(props: { target: OpenTarget; path?: string; explorerPath?: string; className?: string; size?: 'sm' | 'xs' }) {
+  const { target, path, explorerPath, className, size = 'sm' } = props
   const { provider, profile } = useProfile()
+  const navigate = useNavigate()
   const { data: openers = [] } = useQuery({ queryKey: ['openers'], queryFn: api.openers, staleTime: Infinity })
 
   const open = async (o: Opener) => {
@@ -50,12 +56,20 @@ export function OpenInMenu({ target, path, className, size = 'sm' }: { target: O
         Open in <ChevronDown className="size-3.5 opacity-70" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-44" onClick={(e) => e.stopPropagation()}>
+        {explorerPath && (
+          <DropdownMenuGroup>
+            <DropdownMenuLabel className="text-xs text-muted-foreground">AgentsDotSync</DropdownMenuLabel>
+            <DropdownMenuItem onClick={() => navigate(`/explorer?path=${encodeURIComponent(explorerPath)}`)}>
+              <FolderTree className="size-4" /> Explorer
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
+        )}
         {GROUPS.map((g, i) => {
           const items = openers.filter((o) => o.kind === g.kind)
           if (!items.length) return null
           return (
             <DropdownMenuGroup key={g.kind}>
-              {i > 0 && <DropdownMenuSeparator />}
+              {(i > 0 || explorerPath) && <DropdownMenuSeparator />}
               <DropdownMenuLabel className="text-xs text-muted-foreground">{g.label}</DropdownMenuLabel>
               {items.map((o) => (
                 <DropdownMenuItem key={o.id} onClick={() => open(o)}>
