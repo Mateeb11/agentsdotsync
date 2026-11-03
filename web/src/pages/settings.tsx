@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, Cloud, Laptop, Lock, RefreshCw, RotateCcw } from 'lucide-react'
+import { ArrowUp, Cloud, CloudOff, HardDrive, Laptop, Lock, Package, RefreshCw, RotateCcw, Triangle, type LucideIcon } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { OpenInMenu } from '@/components/open-in-menu'
@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { api, type Settings, type SettingsSection } from '@/lib/api'
+import { api, type CloudKind, type Settings, type SettingsSection } from '@/lib/api'
 import { useProfile } from '@/lib/profile-context'
 import { useSettings } from '@/lib/settings'
 
@@ -93,6 +93,8 @@ export function SettingsPage() {
           <NumberInput value={s.general.port} min={1024} max={65535} onChange={(v) => set({ general: { port: v } })} />
         </Row>
       </Section>
+
+      <CloudSection onReset={() => reset(['cloud'])} />
 
       <Section title="Sessions" onReset={() => reset(['sessions'])}>
         <Row label="Projects open by default" hint="On the Sessions page." {...field('sessions', 'projectsOpen')}>
@@ -390,4 +392,109 @@ function ProfilesSection({ onReset }: { onReset: () => void }) {
       </Row>
     </Section>
   )
+}
+
+const CLOUD_ICONS: Record<CloudKind, LucideIcon> = { 'google-drive': Triangle, dropbox: Package, onedrive: Cloud, icloud: Cloud }
+
+/** Picks the synced folder (Google Drive, Dropbox, OneDrive, iCloud Drive) that cloud sync uses, and this device's name. */
+function CloudSection({ onReset }: { onReset: () => void }) {
+  const { data, update } = useSettings()
+  const qc = useQueryClient()
+  const { data: cloud } = useQuery({ queryKey: ['cloud-folders', data?.settings.cloud.folder, data?.settings.cloud.mode], queryFn: api.cloudFolders })
+  const [picked, setPicked] = useState<string | null>(null)
+  if (!data) return null
+  const s = data.settings.cloud
+  const active = s.mode === 'folder' && s.folder ? s.folder : null
+  const selected = picked ?? active ?? cloud?.folders[0]?.path ?? null
+  const root = cloud?.rootName ?? 'AgentsDotSync'
+  const use = (folder: string) => {
+    update({ cloud: { mode: 'folder', folder } })
+    setPicked(null)
+    setTimeout(() => qc.invalidateQueries({ queryKey: ['cloud-folders'] }), 600)
+  }
+  return (
+    <Section title="Cloud" onReset={onReset}>
+      <div className="space-y-3 py-3 first:pt-0">
+        <div className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
+          Cloud folder <Scope machine />
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Sync goes through a folder your cloud app already keeps in sync. AgentsDotSync only writes inside{' '}
+          <code className="font-mono">{selected ? `${selected}/${root}` : `<folder>/${root}`}</code>. Tip: in Google Drive, right-click the {root} folder →
+          Available offline.
+        </p>
+        {cloud && cloud.folders.length === 0 && (
+          <p className="flex items-center gap-2 rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
+            <CloudOff className="size-4" /> No Google Drive, Dropbox, OneDrive or iCloud Drive folder found on this computer.
+          </p>
+        )}
+        <div role="radiogroup" aria-label="Cloud folder" className="grid gap-2">
+          {cloud?.folders.map((f) => {
+            const Icon = CLOUD_ICONS[f.kind] ?? HardDrive
+            const isSelected = selected === f.path
+            return (
+              <button
+                key={f.id}
+                type="button"
+                role="radio"
+                aria-checked={isSelected}
+                onClick={() => setPicked(f.path)}
+                className={`flex items-center gap-3 rounded-lg border p-3 text-left transition-colors hover:bg-muted/50 ${isSelected ? 'border-primary ring-1 ring-primary' : ''}`}
+              >
+                <Icon className="size-5 shrink-0 text-muted-foreground" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
+                    {f.label}
+                    {active === f.path && <Badge>In use</Badge>}
+                    {f.hasData && <Badge variant="secondary">Has AgentsDotSync data</Badge>}
+                  </div>
+                  <code className="block truncate font-mono text-xs text-muted-foreground" title={f.path}>
+                    {f.path}
+                  </code>
+                </div>
+              </button>
+            )
+          })}
+        </div>
+        {active && cloud && !cloud.current.detected && (
+          <p className="text-xs text-muted-foreground">
+            In use: <code className="font-mono">{active}</code> (set in the settings file).
+          </p>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" disabled={!selected || selected === active} onClick={() => selected && use(selected)}>
+            Use this folder
+          </Button>
+          {active && (
+            <Button size="sm" variant="outline" onClick={() => update({ cloud: { mode: 'none' } })}>
+              Stop using it
+            </Button>
+          )}
+          <span className="text-xs text-muted-foreground">
+            Other folders: set <code className="font-mono">cloud.folder</code> in the settings file.
+          </span>
+        </div>
+      </div>
+      <Row label="Device name" hint="How this computer is shown on your other devices." machine fileOnly={false}>
+        <DeviceName value={s.deviceName} onChange={(v) => update({ cloud: { deviceName: v } })} />
+      </Row>
+    </Section>
+  )
+}
+
+function DeviceName({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [text, setText] = useState(value)
+  const [prev, setPrev] = useState(value)
+  if (prev !== value) {
+    setPrev(value)
+    setText(value)
+  }
+  const commit = () => {
+    const v = text.trim().slice(0, 60)
+    if (!v) {
+      toast.error('Give this device a name')
+      setText(value)
+    } else if (v !== value) onChange(v)
+  }
+  return <Input className="h-8 w-48" value={text} maxLength={60} onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === 'Enter' && commit()} />
 }

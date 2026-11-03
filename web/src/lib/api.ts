@@ -339,9 +339,28 @@ export interface Settings {
   profiles: { extraFolders: string[]; hidden: string[]; names: Record<string, string> }
   privacy: { secretFilePatterns: string[]; secretTextPatterns: string[]; safeEnvNames: string[] }
   dismissed: { attention: string[]; mcpServers: string[]; skills: string[] }
+  cloud: { mode: 'none' | 'folder'; folder: string; deviceName: string; autoSync: boolean; profileMap: Record<string, string> }
+  _changed: Record<string, string>
 }
 
-export type SettingsSection = Exclude<keyof Settings, 'version'>
+export type SettingsSection = Exclude<keyof Settings, 'version' | '_changed'>
+
+export type CloudKind = 'google-drive' | 'dropbox' | 'onedrive' | 'icloud'
+
+export interface CloudFolder {
+  id: string
+  kind: CloudKind
+  label: string
+  path: string
+  account?: string
+  hasData: boolean // already holds AgentsDotSync data (meta.json)
+}
+
+export interface CloudFolders {
+  folders: CloudFolder[]
+  current: { mode: 'none' | 'folder'; folder: string; detected: boolean; hasData: boolean }
+  rootName: string
+}
 
 export interface SettingsResponse {
   settings: Settings
@@ -349,6 +368,7 @@ export interface SettingsResponse {
   file: string
   fileOnly: string[]
   machineOnly: string[]
+  detectedFolderOnly: string[]
   openers: Opener[]
 }
 
@@ -396,6 +416,7 @@ export const api = {
   updateSettings: (patch: Partial<{ [S in SettingsSection]: Partial<Settings[S]> }>) => send<SettingsResponse>('/api/settings', 'PATCH', patch),
   resetSettings: (sections: SettingsSection[]) => send<SettingsResponse>('/api/settings/reset', 'POST', { sections }),
   reloadSettings: () => send<SettingsResponse>('/api/settings/reload', 'POST', {}),
+  cloudFolders: () => get<CloudFolders>('/api/cloud/folders'),
   allProfiles: (provider: string) => get<Profile[]>(`/api/${provider}/profiles?all=1`),
   usage: (provider: string, profile: string) => get<UsageView>(`/api/${provider}/${profile}/usage`),
   openIn: (provider: string, profile: string, app: string, target: OpenTarget) =>
