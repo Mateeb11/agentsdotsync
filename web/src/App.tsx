@@ -11,10 +11,10 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { ApiError } from '@/lib/api'
 import { ProfileProvider, useProfile } from '@/lib/profile-context'
 import { AppStatePage } from '@/pages/app-state'
-import { ComingSoonPage } from '@/pages/coming-soon'
 import { ConfigPage } from '@/pages/config'
 import { ExplorerPage } from '@/pages/explorer'
 import { HistoryPage } from '@/pages/history'
+import { OverviewPage } from '@/pages/overview'
 import { PlansPage } from '@/pages/plans'
 import { SessionPage } from '@/pages/session'
 import { SessionsPage } from '@/pages/sessions'
@@ -54,7 +54,7 @@ function Pages() {
   if (!profile) return <p className="text-sm text-muted-foreground">No Claude Code folder found on this machine (looked for ~/.claude).</p>
   return (
     <Routes>
-      <Route path="/" element={<ComingSoonPage title="Overview" milestone="M4" text="Disk use by category, counts, sessions open now and warnings." />} />
+      <Route path="/" element={<OverviewPage />} />
       <Route path="/sessions" element={<SessionsPage />} />
       <Route path="/sessions/:dir/:id" element={<SessionPage />} />
       <Route path="/skills" element={<SkillsPage />} />

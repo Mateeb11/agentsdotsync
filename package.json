@@ -1,18 +1,51 @@
 {
   "name": "agentsdotsync",
   "version": "0.1.0",
-  "description": "See, sync and manage your AI coding agents' setup (Claude Code first).",
+  "description": "See and manage your AI coding agents' setup: sessions, skills, plans, settings and memory. Claude Code first; cloud sync coming.",
+  "keywords": [
+    "claude",
+    "claude-code",
+    "ai",
+    "agents",
+    "dotfiles",
+    "sessions",
+    "skills",
+    "sync",
+    "codex",
+    "gemini"
+  ],
+  "homepage": "https://github.com/Mateeb11/agentsdotsync#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Mateeb11/agentsdotsync.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Mateeb11/agentsdotsync/issues"
+  },
+  "author": "Mateeb Alharbi",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "agentsdotsync": "dist/cli.js",
+    "adsync": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "tsx watch src/cli.ts --no-open --port 4417",
     "dev:web": "npm --prefix web run dev",
     "build": "npm --prefix web run build && tsup src/cli.ts --format esm --target node20 --clean=false --out-dir dist",
     "start": "node dist/cli.js",
     "test": "vitest run",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "prepublishOnly": "npm test && npm run build"
   },
-  "keywords": [],
-  "author": "",
-  "license": "MIT",
   "dependencies": {
     "@hono/node-server": "^2.1.6",
     "hono": "^4.13.16"
@@ -23,16 +56,5 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.0"
-  },
-  "type": "module",
-  "bin": {
-    "agentsdotsync": "dist/cli.js",
-    "adsync": "dist/cli.js"
-  },
-  "files": [
-    "dist"
-  ],
-  "engines": {
-    "node": ">=20"
   }
 }
