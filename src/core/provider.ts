@@ -108,6 +108,7 @@ export interface SessionDetail {
   context: ContextPoint[] // context size at each main-conversation reply (at most a few hundred points)
   compactions: Compaction[]
   tools: ToolUsage[] // this conversation and its sub-agents, most calls first
+  skills: SkillUsage[] // skills used in this conversation
 }
 
 export interface SearchHit {
@@ -243,12 +244,21 @@ export interface McpServerUsage extends ToolUsage {
   tools: number // distinct tools of this server that were called
 }
 
+export interface SkillUsage {
+  name: string
+  byClaude: number // Claude used it (the Skill tool), sub-agents included
+  byYou: number // you started it with /name
+  lastDay: string | null
+}
+
 export interface UsageView {
   account: AccountView
   pricesChecked: string // date the list prices in pricing.ts were checked
   tools: ToolUsage[] // last 30 days, including sub-agents, most calls first (MCP tools grouped under mcp below)
   mcp: McpServerUsage[] // last 30 days, by server
   mcpUnused: { name: string; scope: 'user' | 'project'; project: string | null }[] // configured but not called in 30 days
+  skills: SkillUsage[] // last 30 days, most used first
+  skillsUnused: string[] // personal skills not used in 30 days
   limits: { file: string; fetchedAt: number | null; windows: LimitWindow[] } | null // null: no status line cache yet
   today: UsagePeriod
   week: UsagePeriod

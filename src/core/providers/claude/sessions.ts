@@ -8,11 +8,12 @@ import path from 'node:path'
 import readline from 'node:readline'
 import { cacheFile, loadCache, saveCache } from '../../index-cache.js'
 import { contextWindow, replyCost } from '../../pricing.js'
-import type { Compaction, ContextPoint, ProjectGroup, Profile, SearchHit, SessionDetail, SessionItem, SessionSummary, TokenCounts, ToolsByDay, ToolUsage, UsageByDay } from '../../provider.js'
+import type { Compaction, ContextPoint, ProjectGroup, Profile, SearchHit, SessionDetail, SessionItem, SessionSummary, SkillUsage, TokenCounts, ToolsByDay, ToolUsage, UsageByDay } from '../../provider.js'
 import { redactText } from '../../redact.js'
 import { encodeProjectPath, guessProjectPath } from './pathcodec.js'
+import { listSkills } from './skills.js'
 
-const CACHE_VERSION = 8
+const CACHE_VERSION = 9
 const SEARCH_PROMPTS = 40 // prompts kept per session for search
 const SEARCH_PROMPT_CHARS = 300
 const TOOL_INPUT_CHARS = 2000
@@ -100,6 +101,8 @@ interface CacheEntry {
   subagentsStamp: number // newest change in the session's sub-agent transcripts, to notice when they change
   usage: UsageByDay // tokens by day and model, this conversation and its sub-agents
   tools: ToolsByDay // tool calls by day and tool, this conversation and its sub-agents
+  skills: CountsByDay // skills Claude used (Skill tool) by day and skill name, sub-agents included
+  commands: CountsByDay // slash commands you typed, by day and name (some are skills, some built in)
 }
 
 // ---------- token usage ----------
@@ -207,9 +210,18 @@ export function sumUsage(usage: UsageByDay): TokenCounts {
 
 // ---------- tool calls ----------
 
+/** Counts per local day and name. */
+export type CountsByDay = Record<string, Record<string, number>>
+
+function bump(counts: CountsByDay, day: string, name: string) {
+  const d = (counts[day] ??= {})
+  d[name] = (d[name] ?? 0) + 1
+}
+
 /** Counts tool calls once per call id, and failures by matching each error result back to its call. */
 class ToolTally {
   byDay: ToolsByDay = {}
+  skills: CountsByDay = {}
   private calls = new Map<string, { name: string; day: string }>()
 
   add(r: Rec) {
@@ -222,6 +234,8 @@ class ToolTally {
         const call = { name: b.name ?? 'tool', day: localDay(at) }
         this.calls.set(b.id, call)
         this.count(call).calls++
+        const skill = (b.input as { skill?: unknown } | undefined)?.skill
+        if (call.name === 'Skill' && typeof skill === 'string') bump(this.skills, call.day, skill)
       }
     } else if (r.type === 'user') {
       for (const b of blocks(content)) {
@@ -251,6 +265,24 @@ export function toolTotals(byDay: ToolsByDay, days?: Set<string>): ToolUsage[] {
     }
   }
   return [...out.values()].sort((a, b) => b.calls - a.calls)
+}
+
+/**
+ * Skill use per skill: Claude's Skill tool calls, plus slash commands you typed that name a known skill
+ * (built-in commands like /clear aren't skills, so they're left out).
+ */
+export function skillTotals(skills: CountsByDay, commands: CountsByDay, known: Set<string>, days?: Set<string>): SkillUsage[] {
+  const out = new Map<string, SkillUsage>()
+  const add = (day: string, name: string, n: number, who: 'byClaude' | 'byYou') => {
+    if (days && !days.has(day)) return
+    const t = out.get(name) ?? { name, byClaude: 0, byYou: 0, lastDay: null }
+    t[who] += n
+    if (!t.lastDay || day > t.lastDay) t.lastDay = day
+    out.set(name, t)
+  }
+  for (const [day, byName] of Object.entries(skills)) for (const [name, n] of Object.entries(byName)) add(day, name, n, 'byClaude')
+  for (const [day, byName] of Object.entries(commands)) for (const [name, n] of Object.entries(byName)) if (known.has(name)) add(day, name, n, 'byYou')
+  return [...out.values()].sort((a, b) => b.byClaude + b.byYou - (a.byClaude + a.byYou))
 }
 
 /** Sub-agent transcripts of a session: projects/<dir>/<sessionId>/subagents/*.jsonl */
@@ -303,6 +335,7 @@ async function summarize(file: string, projectDir: string, size: number, mtimeMs
   const seenReplies = new Set<string>()
   const seenContext = new Set<string>()
   const tools = new ToolTally()
+  const commands: CountsByDay = {}
   // Declared with `as` so TypeScript doesn't narrow it to null before the loop assigns it.
   let ctx = null as { tokens: number; peak: number; model: string | null; compactions: number } | null
 
@@ -348,6 +381,8 @@ async function summarize(file: string, projectDir: string, size: number, mtimeMs
       case 'user': {
         const u = classifyUser(r)
         if (u.kind !== 'prompt') break
+        const at = ts(r)
+        if (u.command && at !== null) bump(commands, localDay(at), u.text.split(/\s/)[0].replace(/^\//, ''))
         prompts++
         firstPrompt ??= u.text
         if (searchParts.length < SEARCH_PROMPTS) searchParts.push(u.text.slice(0, SEARCH_PROMPT_CHARS))
@@ -387,6 +422,8 @@ async function summarize(file: string, projectDir: string, size: number, mtimeMs
     subagentsStamp: sub.stamp,
     usage,
     tools: tools.byDay,
+    skills: tools.skills,
+    commands,
   }
 }
 
@@ -519,8 +556,16 @@ export async function sessionsByPlan(profile: Profile): Promise<Map<string, Sess
 }
 
 /** Token usage and tool calls of every indexed conversation, with its summary. */
-export async function usageEntries(profile: Profile): Promise<{ summary: SessionSummary; usage: UsageByDay; tools: ToolsByDay }[]> {
-  return Object.values(await buildIndex(profile)).map((e) => ({ summary: e.summary, usage: e.usage ?? {}, tools: e.tools ?? {} }))
+export async function usageEntries(
+  profile: Profile,
+): Promise<{ summary: SessionSummary; usage: UsageByDay; tools: ToolsByDay; skills: CountsByDay; commands: CountsByDay }[]> {
+  return Object.values(await buildIndex(profile)).map((e) => ({
+    summary: e.summary,
+    usage: e.usage ?? {},
+    tools: e.tools ?? {},
+    skills: e.skills ?? {},
+    commands: e.commands ?? {},
+  }))
 }
 
 export async function searchSessions(profile: Profile, query: string, limit = 30): Promise<SearchHit[]> {
@@ -574,6 +619,17 @@ function thin<T>(points: T[], max: number): T[] {
   return out
 }
 
+/** Names that are skills: your personal skills plus any skill Claude has used in any conversation. */
+export async function knownSkills(profile: Profile, entries: { skills?: CountsByDay }[]): Promise<Set<string>> {
+  const known = new Set<string>()
+  for (const s of await listSkills(profile)) {
+    known.add(s.name)
+    known.add(s.relPath.split('/').pop()!)
+  }
+  for (const e of entries) for (const byName of Object.values(e.skills ?? {})) for (const name of Object.keys(byName)) known.add(name)
+  return known
+}
+
 export async function readSession(profile: Profile, projectDir: string, id: string): Promise<SessionDetail | null> {
   if (!SESSION_FILE.test(`${id}.jsonl`) || projectDir.includes('/') || projectDir.includes('..')) return null
   const file = path.join(profile.root, 'projects', projectDir, `${id}.jsonl`)
@@ -623,6 +679,7 @@ export async function readSession(profile: Profile, projectDir: string, id: stri
 
   const entries = await buildIndex(profile)
   const summary = entries[`${projectDir}/${id}.jsonl`]?.summary ?? (await summarize(file, projectDir, st.size, st.mtimeMs)).summary
-  const toolsByDay = entries[`${projectDir}/${id}.jsonl`]?.tools ?? {}
-  return { summary, items, thinkingBlocks, context: thin(context, MAX_CONTEXT_POINTS), compactions, tools: toolTotals(toolsByDay) }
+  const entry = entries[`${projectDir}/${id}.jsonl`]
+  const skills = skillTotals(entry?.skills ?? {}, entry?.commands ?? {}, await knownSkills(profile, Object.values(entries)))
+  return { summary, items, thinkingBlocks, context: thin(context, MAX_CONTEXT_POINTS), compactions, tools: toolTotals(entry?.tools ?? {}), skills }
 }

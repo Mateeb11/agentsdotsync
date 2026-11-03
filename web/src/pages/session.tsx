@@ -128,7 +128,7 @@ export function SessionPage() {
         </Card>
       )}
 
-      <SessionTools tools={data.tools} />
+      <SessionTools tools={data.tools} skills={data.skills} />
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative w-full max-w-sm">

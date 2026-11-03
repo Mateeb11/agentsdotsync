@@ -1,9 +1,10 @@
-import { AlertTriangle, Plug, Wrench } from 'lucide-react'
+import { AlertTriangle, Plug, Sparkles, Wrench } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import type { McpServerUsage, ToolUsage, UsageView } from '@/lib/api'
+import type { McpServerUsage, SkillUsage, ToolUsage, UsageView } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
 /** A failure rate worth pointing out (with an icon and words, not color alone). */
@@ -30,70 +31,140 @@ export function ToolsSection({ data }: { data: UsageView }) {
   const max = data.tools[0]?.calls || 1
   const shown = data.tools.slice(0, 15)
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Wrench className="size-4 text-primary" /> Tools
-          </CardTitle>
-          <CardDescription>Calls in the last 30 days, including sub-agents. "Failed" counts results marked as errors: a command that exited with an error, a tool that failed, or a call you declined (for example a plan you sent back).</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <ul className="space-y-2.5" aria-label="Tool calls">
-            {shown.map((t) => (
-              <li key={t.name} className="space-y-1">
-                <div className="flex items-baseline gap-2 text-sm">
-                  <span className="truncate font-mono text-xs">{t.name}</span>
-                  <span className="ml-auto shrink-0 text-xs tabular-nums">{t.calls.toLocaleString()}</span>
-                  <span className="w-24 shrink-0 text-right text-xs">
-                    <Failures t={t} />
-                  </span>
-                </div>
-                <div className="h-1.5 rounded-full bg-muted">
-                  <div className="h-full rounded-full bg-primary" style={{ width: `${Math.max(1, (t.calls / max) * 100)}%` }} />
-                </div>
-              </li>
-            ))}
-          </ul>
-          {!shown.length && <p className="text-sm text-muted-foreground">No tool calls in the last 30 days.</p>}
-          {data.tools.length > shown.length && <p className="mt-3 text-xs text-muted-foreground">And {data.tools.length - shown.length} more tools.</p>}
-        </CardContent>
-      </Card>
+    <>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Wrench className="size-4 text-primary" /> Tools
+            </CardTitle>
+            <CardDescription>Calls in the last 30 days, including sub-agents. "Failed" counts results marked as errors: a command that exited with an error, a tool that failed, or a call you declined (for example a plan you sent back).</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ul className="space-y-2.5" aria-label="Tool calls">
+              {shown.map((t) => (
+                <li key={t.name} className="space-y-1">
+                  <div className="flex items-baseline gap-2 text-sm">
+                    <span className="truncate font-mono text-xs">{t.name}</span>
+                    <span className="ml-auto shrink-0 text-xs tabular-nums">{t.calls.toLocaleString()}</span>
+                    <span className="w-24 shrink-0 text-right text-xs">
+                      <Failures t={t} />
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-muted">
+                    <div className="h-full rounded-full bg-primary" style={{ width: `${Math.max(1, (t.calls / max) * 100)}%` }} />
+                  </div>
+                </li>
+              ))}
+            </ul>
+            {!shown.length && <p className="text-sm text-muted-foreground">No tool calls in the last 30 days.</p>}
+            {data.tools.length > shown.length && <p className="mt-3 text-xs text-muted-foreground">And {data.tools.length - shown.length} more tools.</p>}
+          </CardContent>
+        </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Plug className="size-4 text-primary" /> MCP servers
-          </CardTitle>
-          <CardDescription>Calls in the last 30 days, by server.</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {data.mcp.length ? <McpTable servers={data.mcp} /> : <p className="text-sm text-muted-foreground">No MCP tools were called in the last 30 days.</p>}
-          {data.mcpUnused.length > 0 && (
-            <div className="space-y-2">
-              <h3 className="text-sm font-medium">Configured, not used in 30 days</h3>
-              <ul className="flex flex-wrap gap-1.5">
-                {data.mcpUnused.map((m) => (
-                  <li key={`${m.scope}-${m.project}-${m.name}`}>
-                    <Tooltip>
-                      <TooltipTrigger render={<Badge variant="outline" className="gap-1 font-normal" />}>
-                        {m.name}
-                        <span className="text-muted-foreground">· {m.scope === 'user' ? 'all projects' : m.project?.split('/').filter(Boolean).pop()}</span>
-                      </TooltipTrigger>
-                      <TooltipContent>{m.scope === 'user' ? 'Loaded in every project.' : `Only loaded in ${m.project}.`}</TooltipContent>
-                    </Tooltip>
-                  </li>
-                ))}
-              </ul>
-              <p className="text-xs text-muted-foreground">
-                Servers that are loaded but never called still add their tool descriptions to every conversation. Project servers only load in their
-                project, so they also show here when you haven't worked there lately.
-              </p>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-    </div>
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Plug className="size-4 text-primary" /> MCP servers
+            </CardTitle>
+            <CardDescription>Calls in the last 30 days, by server.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {data.mcp.length ? <McpTable servers={data.mcp} /> : <p className="text-sm text-muted-foreground">No MCP tools were called in the last 30 days.</p>}
+            {data.mcpUnused.length > 0 && (
+              <div className="space-y-2">
+                <h3 className="text-sm font-medium">Configured, not used in 30 days</h3>
+                <ul className="flex flex-wrap gap-1.5">
+                  {data.mcpUnused.map((m) => (
+                    <li key={`${m.scope}-${m.project}-${m.name}`}>
+                      <Tooltip>
+                        <TooltipTrigger render={<Badge variant="outline" className="gap-1 font-normal" />}>
+                          {m.name}
+                          <span className="text-muted-foreground">· {m.scope === 'user' ? 'all projects' : m.project?.split('/').filter(Boolean).pop()}</span>
+                        </TooltipTrigger>
+                        <TooltipContent>{m.scope === 'user' ? 'Loaded in every project.' : `Only loaded in ${m.project}.`}</TooltipContent>
+                      </Tooltip>
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-xs text-muted-foreground">
+                  Servers that are loaded but never called still add their tool descriptions to every conversation. Project servers only load in their
+                  project, so they also show here when you haven't worked there lately.
+                </p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+      <SkillsCard skills={data.skills} unused={data.skillsUnused} />
+    </>
+  )
+}
+
+function SkillsCard({ skills, unused }: { skills: SkillUsage[]; unused: string[] }) {
+  const max = Math.max(1, ...skills.map((s) => s.byClaude + s.byYou))
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <Sparkles className="size-4 text-primary" /> Skills
+        </CardTitle>
+        <CardDescription>
+          Last 30 days. "By Claude": Claude chose the skill (sub-agents included). "By you": you started it with <code className="font-mono">/name</code>.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-6 lg:grid-cols-2">
+        {skills.length ? (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Skill</TableHead>
+                <TableHead className="w-28" />
+                <TableHead className="text-right">By Claude</TableHead>
+                <TableHead className="text-right">By you</TableHead>
+                <TableHead className="text-right">Last used</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {skills.map((s) => (
+                <TableRow key={s.name}>
+                  <TableCell className="max-w-48 truncate font-medium" title={s.name}>
+                    {s.name}
+                  </TableCell>
+                  <TableCell>
+                    <div className="h-1.5 rounded-full bg-muted">
+                      <div className="h-full rounded-full bg-primary" style={{ width: `${((s.byClaude + s.byYou) / max) * 100}%` }} />
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">{s.byClaude || '—'}</TableCell>
+                  <TableCell className="text-right tabular-nums">{s.byYou || '—'}</TableCell>
+                  <TableCell className="text-right text-muted-foreground">{shortDay(s.lastDay)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        ) : (
+          <p className="text-sm text-muted-foreground">No skills were used in the last 30 days.</p>
+        )}
+        {unused.length > 0 && (
+          <div className="space-y-2">
+            <h3 className="text-sm font-medium">Your skills not used in 30 days ({unused.length})</h3>
+            <ul className="flex flex-wrap gap-1.5">
+              {unused.map((name) => (
+                <li key={name}>
+                  <Badge variant="outline" className="font-normal" render={<Link to={`/skills?skill=${encodeURIComponent(`skills/${name}`)}`} />}>
+                    {name}
+                  </Badge>
+                </li>
+              ))}
+            </ul>
+            <p className="text-xs text-muted-foreground">
+              Every installed skill adds its name and description to each conversation, so Claude can pick it. Skills you never use only take up room.
+            </p>
+          </div>
+        )}
+      </CardContent>
+    </Card>
   )
 }
 
@@ -126,20 +197,34 @@ function McpTable({ servers }: { servers: McpServerUsage[] }) {
   )
 }
 
-/** Conversation page: the tools this conversation used, as compact chips. */
-export function SessionTools({ tools }: { tools: ToolUsage[] }) {
-  if (!tools.length) return null
+/** Conversation page: the skills and tools this conversation used, as compact chips. */
+export function SessionTools({ tools, skills }: { tools: ToolUsage[]; skills: SkillUsage[] }) {
+  if (!tools.length && !skills.length) return null
   const calls = tools.reduce((n, t) => n + t.calls, 0)
   const errors = tools.reduce((n, t) => n + t.errors, 0)
   return (
     <Card>
       <CardContent className="space-y-3">
         <div className="flex flex-wrap items-baseline gap-x-3">
-          <h3 className="font-medium">Tools used</h3>
+          <h3 className="font-medium">Skills & tools used</h3>
           <span className="text-xs text-muted-foreground">
             {calls.toLocaleString()} calls{errors ? `, ${errors.toLocaleString()} failed` : ''}, including sub-agents
           </span>
         </div>
+        {skills.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-xs text-muted-foreground">Skills:</span>
+            {skills.map((sk) => (
+              <Badge key={sk.name} variant="outline" className="gap-1 font-normal">
+                <Sparkles className="size-3 text-primary" />
+                {sk.name}
+                <span className="text-muted-foreground">
+                  {[sk.byClaude && `${sk.byClaude}× by Claude`, sk.byYou && `${sk.byYou}× by you`].filter(Boolean).join(', ')}
+                </span>
+              </Badge>
+            ))}
+          </div>
+        )}
         <ul className="flex flex-wrap gap-1.5">
           {tools.map((t) => (
             <li key={t.name}>

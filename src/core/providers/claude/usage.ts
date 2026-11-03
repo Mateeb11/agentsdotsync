@@ -9,7 +9,8 @@ import { PRICES_CHECKED, replyCost } from '../../pricing.js'
 import { readAccount } from './account.js'
 import { loadHistory } from './history.js'
 import { readConfig } from './config.js'
-import { addTokens, emptyTokens, localDay, toolTotals, usageEntries } from './sessions.js'
+import { addTokens, emptyTokens, knownSkills, localDay, skillTotals, toolTotals, usageEntries, type CountsByDay } from './sessions.js'
+import { listSkills } from './skills.js'
 
 const DAY = 24 * 60 * 60 * 1000
 const USAGE_CACHE = 'usage-cache.env'
@@ -190,8 +191,29 @@ export async function readUsage(profile: Profile): Promise<UsageView> {
     })
     .map((c) => ({ name: c.name, scope: c.scope, project: c.project }))
 
+  // Skills over the same 30 days: what Claude used and what you started with /name.
+  const allSkills: CountsByDay = {}
+  const allCommands: CountsByDay = {}
+  const merge = (into: CountsByDay, from: CountsByDay) => {
+    for (const [day, byName] of Object.entries(from)) {
+      const d = (into[day] ??= {})
+      for (const [name, n] of Object.entries(byName)) d[name] = (d[name] ?? 0) + n
+    }
+  }
+  for (const e of entries) {
+    merge(allSkills, e.skills)
+    merge(allCommands, e.commands)
+  }
+  const skills = skillTotals(allSkills, allCommands, await knownSkills(profile, entries), inMonth)
+  const usedSkills = new Set(skills.map((s) => s.name))
+  const skillsUnused = (await listSkills(profile))
+    .filter((s) => !s.brokenLink && !usedSkills.has(s.name) && !usedSkills.has(s.relPath.split('/').pop()!))
+    .map((s) => s.name)
+
   return {
     account: await readAccount(profile, periods.month.tokens.via),
+    skills,
+    skillsUnused,
     tools: plainTools,
     mcp: [...mcpByServer.values()].sort((a, b) => b.calls - a.calls),
     mcpUnused,

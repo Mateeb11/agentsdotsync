@@ -43,3 +43,40 @@ it('counts tool calls once, matches failures to their call, and groups MCP tools
   expect(u.mcp).toEqual([expect.objectContaining({ name: 'used-one', calls: 1, errors: 0, tools: 1 })])
   expect(u.mcpUnused).toEqual([{ name: 'never-called', scope: 'user', project: null }])
 })
+
+it('counts skills used by Claude and started by you, and lists unused skills', async () => {
+  const home = mkdtempSync(path.join(os.tmpdir(), 'ads-skills-'))
+  const root = path.join(home, '.claude')
+  for (const name of ['deploy-helper', 'never-used']) {
+    mkdirSync(path.join(root, 'skills', name), { recursive: true })
+    writeFileSync(path.join(root, 'skills', name, 'SKILL.md'), `---\nname: ${name}\ndescription: test\n---\n`)
+  }
+  const dir = path.join(root, 'projects', '-tmp-demo')
+  mkdirSync(dir, { recursive: true })
+  const id = '44444444-4444-4444-4444-444444444444'
+  const now = new Date().toISOString()
+  const typed = (uuid: string, command: string) =>
+    JSON.stringify({ type: 'user', uuid, sessionId: id, cwd: '/tmp/demo', timestamp: now, message: { role: 'user', content: `<command-name>/${command}</command-name>\n<command-args></command-args>` } })
+  writeFileSync(
+    path.join(dir, `${id}.jsonl`),
+    [
+      typed('u1', 'deploy-helper'),
+      typed('u2', 'clear'), // built-in, not a skill
+      JSON.stringify({ type: 'assistant', uuid: 'a1', sessionId: id, timestamp: now, message: { id: 'm1', role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 't1', name: 'Skill', input: { skill: 'deploy-helper' } }] } }),
+      JSON.stringify({ type: 'assistant', uuid: 'a2', sessionId: id, timestamp: now, message: { id: 'm2', role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 't2', name: 'Skill', input: { skill: 'plugin:other' } }] } }),
+    ].join('\n') + '\n',
+  )
+  const PORT = 4991
+  const app = createApp({ port: PORT, key: 'k', profileDirs: [root] })
+  const get = async (url: string) => (await app.request(url, { headers: { host: `127.0.0.1:${PORT}`, cookie: `ads_key_${PORT}=k` } })).json()
+
+  const u = await get('/api/claude/default/usage')
+  const by = Object.fromEntries(u.skills.map((s: { name: string }) => [s.name, s]))
+  expect(by['deploy-helper']).toMatchObject({ byClaude: 1, byYou: 1 })
+  expect(by['plugin:other']).toMatchObject({ byClaude: 1, byYou: 0 })
+  expect(by.clear).toBeUndefined()
+  expect(u.skillsUnused).toEqual(['never-used'])
+
+  const d = await get(`/api/claude/default/sessions/-tmp-demo/${id}`)
+  expect(d.skills.map((s: { name: string }) => s.name).sort()).toEqual(['deploy-helper', 'plugin:other'])
+})
