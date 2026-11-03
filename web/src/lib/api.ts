@@ -198,6 +198,22 @@ async function get<T>(url: string): Promise<T> {
   return body as T
 }
 
+async function post<T>(url: string, body: unknown): Promise<T> {
+  const res = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new ApiError(res.status, (data as { error?: string }).error ?? res.statusText)
+  return data as T
+}
+
+export interface Opener {
+  id: string
+  label: string
+  kind: 'files' | 'terminal' | 'editor'
+}
+
+/** What to open: a path in the profile, a listed plan, a known project folder, or the profile folder. */
+export type OpenTarget = { scope: 'file'; value: string } | { scope: 'plan'; value: string } | { scope: 'project'; value: string } | { scope: 'root' }
+
 /** Trades the ?key=… from the terminal link for a cookie, then removes it from the address bar. */
 export async function startSession(): Promise<void> {
   const url = new URL(window.location.href)
@@ -230,4 +246,7 @@ export const api = {
       `/api/${provider}/${profile}/history?q=${q(o.q ?? '')}&project=${q(o.project ?? '')}&offset=${o.offset ?? 0}&limit=${o.limit ?? 100}`,
     ),
   memory: (provider: string, profile: string) => get<MemoryProject[]>(`/api/${provider}/${profile}/memory`),
+  openers: () => get<Opener[]>('/api/openers'),
+  openIn: (provider: string, profile: string, app: string, target: OpenTarget) =>
+    post<{ ok: true }>(`/api/${provider}/${profile}/open`, { app, ...target }),
 }

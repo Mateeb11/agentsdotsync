@@ -14,6 +14,7 @@ import { getProvider, listProviders, registerProvider, type Profile, type Provid
 import { claudeProvider } from '../core/providers/claude/index.js'
 import { profileFromDir } from '../core/providers/claude/profiles.js'
 import { viewFile } from '../core/viewer.js'
+import { listOpeners, openIn, type Runner } from '../core/open-in.js'
 
 registerProvider(claudeProvider)
 
@@ -24,6 +25,8 @@ export interface ServerOptions {
   profileDirs?: string[]
   /** Folder with the built UI; omitted in dev, where Vite serves it. */
   webDir?: string
+  /** Runs "Open in…" commands; replaced in tests so nothing is actually opened. */
+  runner?: Runner
 }
 
 const COOKIE = 'ads_key'
@@ -180,6 +183,45 @@ export function createApp(opts: ServerOptions & { key: string }) {
     const r = await resolve(c.req.param('provider'), c.req.param('profile'))
     if (!r) return c.json({ error: 'Unknown profile' }, 404)
     return c.json(await r.provider.listMemory(r.profile))
+  })
+
+  app.get('/api/openers', (c) => c.json(listOpeners()))
+
+  // "Open in…" Finder, a terminal or an editor. Only for paths the tool already lists: a file or folder in the
+  // profile, a listed plan, or a known project folder. POST, so a plain link from another site can't trigger it.
+  app.post('/api/:provider/:profile/open', async (c) => {
+    const r = await resolve(c.req.param('provider'), c.req.param('profile'))
+    if (!r) return c.json({ error: 'Unknown profile' }, 404)
+    const body = (await c.req.json().catch(() => null)) as { app?: unknown; scope?: unknown; value?: unknown } | null
+    const appId = typeof body?.app === 'string' ? body.app : ''
+    const value = typeof body?.value === 'string' ? body.value : ''
+    let target: string | null = null
+    try {
+      switch (body?.scope) {
+        case 'root':
+          target = r.profile.root
+          break
+        case 'file':
+          target = value === APP_STATE_REL && r.profile.appStateFile ? r.profile.appStateFile : safeJoin(r.profile.root, value)
+          break
+        case 'plan':
+          target = (await r.provider.readPlan(r.profile, value))?.path ?? null
+          break
+        case 'project': {
+          const known = new Set([
+            ...(await r.provider.listSessions(r.profile)).filter((g) => !g.pathGuessed).map((g) => g.path),
+            ...(await r.provider.readHistory(r.profile, { limit: 1 })).projects.map((p) => p.path),
+          ])
+          target = known.has(value) ? value : null
+          break
+        }
+      }
+      if (!target) return c.json({ error: 'Not something AgentsDotSync can open' }, 404)
+      await openIn(appId, target, opts.runner)
+      return c.json({ ok: true })
+    } catch (e) {
+      return c.json({ error: (e as Error).message }, 400)
+    }
   })
 
   app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404))

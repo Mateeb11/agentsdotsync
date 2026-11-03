@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { Markdown } from '@/components/markdown'
+import { OpenInMenu } from '@/components/open-in-menu'
 import { LiveBadge, SyncBadge } from '@/components/status-badges'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -83,6 +84,7 @@ export function SessionPage() {
             </div>
             <LiveBadge state={stateOf(s.id)} />
             <SyncBadge />
+            {s.cwd && <OpenInMenu target={{ scope: 'project', value: s.cwd }} path={s.cwd} />}
           </div>
           <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-muted-foreground">
             <span>Started {s.startedAt ? formatDate(s.startedAt) : '—'}</span>

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Brain, ChevronRight, FolderOpen, FolderX, MonitorDot, Search, TerminalSquare } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { OpenInMenu } from '@/components/open-in-menu'
 import { LiveBadge, SyncBadge } from '@/components/status-badges'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -199,18 +200,21 @@ function ProjectCard({ group, stateOf, expanded }: { group: ProjectGroup; stateO
   return (
     <Collapsible open={isOpen} onOpenChange={setOpen}>
       <Card className="gap-0 py-0">
-        <CollapsibleTrigger className="flex w-full items-center gap-3 px-4 py-3 text-left">
-          <ChevronRight className={cn('size-4 text-muted-foreground transition-transform', isOpen && 'rotate-90')} />
-          <FolderOpen className="size-4 text-primary" />
-          <div className="min-w-0">
-            <div className="font-medium">{name}</div>
-            <div className="truncate text-xs text-muted-foreground">
-              {group.path}
-              {group.pathGuessed && ' (guessed from folder name)'}
+        <div className="flex items-center gap-2 pr-4">
+          <CollapsibleTrigger className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left">
+            <ChevronRight className={cn('size-4 text-muted-foreground transition-transform', isOpen && 'rotate-90')} />
+            <FolderOpen className="size-4 text-primary" />
+            <div className="min-w-0">
+              <div className="font-medium">{name}</div>
+              <div className="truncate text-xs text-muted-foreground">
+                {group.path}
+                {group.pathGuessed && ' (guessed from folder name)'}
+              </div>
             </div>
-          </div>
-          <span className="ml-auto text-sm text-muted-foreground">{group.sessions.length}</span>
-        </CollapsibleTrigger>
+            <span className="ml-auto text-sm text-muted-foreground">{group.sessions.length}</span>
+          </CollapsibleTrigger>
+          {!group.pathGuessed && <OpenInMenu target={{ scope: 'project', value: group.path }} path={group.path} />}
+        </div>
         <CollapsibleContent>
           <Table>
             <TableHeader>

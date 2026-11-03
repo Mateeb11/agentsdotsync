@@ -122,6 +122,8 @@ describe('redact command-line secrets', () => {
   it('masks values after secret-looking flags, in text and in args lists', () => {
     expect(redactText('npx srv --api-key abc123 --name x')).toBe('npx srv --api-key •••••• --name x')
     expect(redactText('run --token=abc123')).toBe('run --token=••••••')
+    expect(redactText('Re-authenticate the Google Cloud CLI')).toBe('Re-authenticate the Google Cloud CLI')
+    expect(redactText('use non-auth mode')).toBe('use non-auth mode')
     expect(redactJson({ args: ['--api-key', 'abc123', '--port', '80'] })).toEqual({ args: ['--api-key', '••••••', '--port', '80'] })
   })
   it('hides account objects completely, field names included', () => {

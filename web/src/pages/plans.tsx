@@ -3,6 +3,7 @@ import { Brain, ClipboardList, FileX, FolderOpen, FolderTree, MessagesSquare } f
 import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { MarkdownDoc } from '@/components/markdown-doc'
+import { OpenInMenu } from '@/components/open-in-menu'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -145,6 +146,7 @@ function PlanDetail({ plan }: { plan: Plan }) {
               <FolderTree className="size-4" /> Explorer
             </Button>
           )}
+          {plan.exists && <OpenInMenu target={{ scope: 'plan', value: plan.id }} path={plan.path} />}
         </div>
         <p className="truncate text-xs text-muted-foreground" title={plan.path}>
           {plan.path}

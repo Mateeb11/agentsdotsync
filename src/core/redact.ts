@@ -26,7 +26,8 @@ const SECRET_TEXT: RegExp[] = [
 ]
 
 export function redactText(text: string): string {
-  let out = text.replace(/(--?[\w-]*(?:key|token|secret|password|passwd|auth|credential)[\w-]*)(=|\s+)(?!-)(\S+)/gi, `$1$2${MASK}`)
+  // A flag starts a word: "--api-key X" is masked, "Re-authenticate the" is not.
+  let out = text.replace(/(^|\s)(--?[\w-]*(?:key|token|secret|password|passwd|auth|credential)[\w-]*)(=|\s+)(?!-)(\S+)/gi, `$1$2$3${MASK}`)
   for (const re of SECRET_TEXT) {
     out = out.replace(re, (m, bearer?: string) => (typeof bearer === 'string' && /^Bearer/i.test(bearer) ? bearer + MASK : MASK))
   }

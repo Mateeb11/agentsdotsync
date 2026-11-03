@@ -9,6 +9,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { MarkdownDoc } from '@/components/markdown-doc'
+import { OpenInMenu } from '@/components/open-in-menu'
 import { api, type Entry, type FileView } from '@/lib/api'
 import { formatBytes, formatDate } from '@/lib/format'
 import { useProfile } from '@/lib/profile-context'
@@ -25,7 +26,10 @@ export function ExplorerPage() {
     <div className="grid h-[calc(100vh-7rem)] gap-4 lg:grid-cols-[minmax(320px,2fr)_3fr]">
       <Card className="flex min-h-0 flex-col gap-0 py-0">
         <CardHeader className="border-b py-3">
-          <CardTitle className="text-sm font-medium">{profile.root}</CardTitle>
+          <div className="flex items-center gap-2">
+            <CardTitle className="min-w-0 flex-1 truncate text-sm font-medium">{profile.root}</CardTitle>
+            <OpenInMenu target={{ scope: 'root' }} path={profile.root} />
+          </div>
         </CardHeader>
         <ScrollArea className="min-h-0 flex-1">
           <div className="p-2">
@@ -128,6 +132,7 @@ function FilePanel({ provider, profile, entry }: { provider: string; profile: st
           <span className="ml-auto text-xs text-muted-foreground">
             {formatBytes(entry.size)} · changed {formatDate(entry.mtimeMs)}
           </span>
+          {!entry.brokenLink && <OpenInMenu target={{ scope: 'file', value: entry.relPath }} />}
         </div>
       </CardHeader>
       <ScrollArea className="min-h-0 flex-1">

@@ -3,6 +3,7 @@ import { File, Folder, FolderTree, Link2, Search, Sparkles, Unlink } from 'lucid
 import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { MarkdownDoc } from '@/components/markdown-doc'
+import { OpenInMenu } from '@/components/open-in-menu'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -116,6 +117,7 @@ function SkillDetail({ skill }: { skill: Skill }) {
               <FolderTree className="size-4" /> Explorer
             </Button>
           )}
+          {!skill.brokenLink && profile && <OpenInMenu target={{ scope: 'file', value: skill.relPath }} path={`${profile.root}/${skill.relPath}`} />}
         </div>
         <p className="text-xs text-muted-foreground">
           ~/.claude/{skill.relPath}
