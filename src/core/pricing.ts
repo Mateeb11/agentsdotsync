@@ -62,3 +62,18 @@ export function replyCost(model: string, t: ReplyTokens): number | null {
   if (!price) return null
   return (t.input * price.input + t.output * price.output + t.cacheRead * price.read + t.cacheWrite5m * price.write5m + t.cacheWrite1h * price.write1h) / 1e6
 }
+
+/**
+ * Context window in tokens. Claude 4.6+ and every 5.x model have 1M; older models 200K. A "[1m]" suffix means 1M.
+ * Settings can lower it (e.g. a smaller auto-compact window), which this can't see.
+ */
+export function contextWindow(model: string | null): number {
+  if (!model) return 1_000_000
+  if (/\[1m\]$/.test(model)) return 1_000_000
+  const id = baseModel(model)
+  const m = id.match(/^claude-[a-z]+-(\d+)(?:-(\d+))?$/)
+  if (!m) return 200_000
+  const major = Number(m[1])
+  const minor = m[2] && m[2].length <= 2 ? Number(m[2]) : 0
+  return major >= 5 || (major === 4 && minor >= 6) ? 1_000_000 : 200_000
+}

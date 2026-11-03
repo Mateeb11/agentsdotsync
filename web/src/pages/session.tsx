@@ -3,6 +3,8 @@ import { ArrowDownWideNarrow, ArrowLeft, ArrowUpNarrowWide, Brain, ChevronRight,
 import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
+import { ContextChart } from '@/components/context-chart'
+import { ContextMeter } from '@/components/context-meter'
 import { Markdown } from '@/components/markdown'
 import { OpenInMenu } from '@/components/open-in-menu'
 import { LiveBadge, SyncBadge } from '@/components/status-badges'
@@ -14,7 +16,7 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { api, type SessionItem } from '@/lib/api'
-import { formatBytes, formatCost, formatDate, modelName } from '@/lib/format'
+import { formatBytes, formatCost, formatDate, formatTokens, modelName } from '@/lib/format'
 import { useLive } from '@/lib/live'
 import { useProfile } from '@/lib/profile-context'
 import { cn } from '@/lib/utils'
@@ -103,6 +105,27 @@ export function SessionPage() {
           </div>
         </CardContent>
       </Card>
+
+      {s.context && (
+        <Card>
+          <CardContent className="space-y-3">
+            <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+              <h3 className="font-medium">Context</h3>
+              <ContextMeter context={s.context} className="max-w-sm flex-1" />
+              <span className="text-xs text-muted-foreground">
+                peak {formatTokens(s.context.peak)}
+                {data.compactions.length > 0 &&
+                  ` · compacted ${data.compactions.length}× (${data.compactions.map((c) => `${c.trigger ?? '?'}${c.before ? ` at ${formatTokens(c.before)}` : ''}`).join(', ')})`}
+              </span>
+            </div>
+            <ContextChart points={data.context} compactions={data.compactions} window={s.context.window} />
+            <p className="text-xs text-muted-foreground">
+              What Claude received with each reply: the whole conversation so far, including what was read from cache. Sub-agents have their own
+              context and aren't included. The window comes from the model ({modelName(s.context.model)}); settings can make Claude Code compact earlier.
+            </p>
+          </CardContent>
+        </Card>
+      )}
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative w-full max-w-sm">

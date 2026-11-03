@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Brain, ChevronRight, FolderOpen, FolderX, History, MonitorDot, Search, TerminalSquare } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { ContextMeter } from '@/components/context-meter'
 import { OpenInMenu } from '@/components/open-in-menu'
 import { LiveBadge, SyncBadge } from '@/components/status-badges'
 import { Badge } from '@/components/ui/badge'
@@ -14,7 +15,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { api, type LiveSession, type ProjectGroup } from '@/lib/api'
+import { api, type ContextInfo, type LiveSession, type ProjectGroup } from '@/lib/api'
 import { duration, formatBytes, formatCost, modelName, timeAgo } from '@/lib/format'
 import { useLive } from '@/lib/live'
 import { useProfile } from '@/lib/profile-context'
@@ -57,11 +58,12 @@ export function SessionsPage() {
 
   const total = withSessions.reduce((n, g) => n + g.sessions.length, 0)
   const sessionDirs = new Map(withSessions.flatMap((g) => g.sessions.map((s) => [s.id, g.dir] as const)))
+  const contexts = new Map(withSessions.flatMap((g) => g.sessions.map((s) => [s.id, s.context] as const)))
   const nothing = !groups.length && !(showEmpty && emptyShown.length)
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      <LivePanel live={live} loading={liveLoading} sessionDirs={sessionDirs} />
+      <LivePanel live={live} loading={liveLoading} sessionDirs={sessionDirs} contexts={contexts} />
       <EndedPanel groups={withSessions} stateOf={stateOf} loading={isLoading} />
 
       <div className="flex flex-wrap items-center gap-3">
@@ -203,7 +205,8 @@ function EndedPanel({ groups, stateOf, loading }: { groups: ProjectGroup[]; stat
   )
 }
 
-function LivePanel({ live, loading, sessionDirs }: { live: LiveSession[]; loading: boolean; sessionDirs: Map<string, string> }) {
+function LivePanel(props: { live: LiveSession[]; loading: boolean; sessionDirs: Map<string, string>; contexts: Map<string, ContextInfo | null> }) {
+  const { live, loading, sessionDirs, contexts } = props
   const open = live.filter((l) => l.status !== 'stale')
   const stale = live.length - open.length
   return (
@@ -237,6 +240,7 @@ function LivePanel({ live, loading, sessionDirs }: { live: LiveSession[]; loadin
                   {l.kind === 'bg' ? <MonitorDot className="size-3.5" /> : <TerminalSquare className="size-3.5" />}
                   {l.kind === 'bg' ? 'Background' : 'Terminal'} · open {duration(l.startedAt)} · active {timeAgo(l.statusUpdatedAt)}
                 </div>
+                {l.status !== 'stale' && contexts.get(l.sessionId) && <ContextMeter context={contexts.get(l.sessionId)!} className="mt-2" />}
               </div>
             )
             return dir ? (
@@ -287,6 +291,7 @@ function ProjectCard({ group, stateOf, expanded }: { group: ProjectGroup; stateO
                 <TableHead>Status</TableHead>
                 <TableHead>Last active</TableHead>
                 <TableHead className="text-right">Prompts</TableHead>
+                <TableHead>Context</TableHead>
                 <TableHead>Model</TableHead>
                 <TableHead className="text-right">Cost</TableHead>
                 <TableHead className="text-right">Size</TableHead>
@@ -305,6 +310,9 @@ function ProjectCard({ group, stateOf, expanded }: { group: ProjectGroup; stateO
                   </TableCell>
                   <TableCell className="text-muted-foreground">{timeAgo(s.lastAt)}</TableCell>
                   <TableCell className="text-right tabular-nums">{s.prompts}</TableCell>
+                  <TableCell>
+                    <ContextMeter context={s.context} compact />
+                  </TableCell>
                   <TableCell className="text-muted-foreground">{modelName(s.model)}</TableCell>
                   <TableCell className="text-right text-muted-foreground tabular-nums">{formatCost(s.costUSD)}</TableCell>
                   <TableCell className="text-right text-muted-foreground tabular-nums">{formatBytes(s.size)}</TableCell>

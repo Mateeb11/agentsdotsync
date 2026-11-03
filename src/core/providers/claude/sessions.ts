@@ -7,12 +7,12 @@ import { readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import readline from 'node:readline'
 import { cacheFile, loadCache, saveCache } from '../../index-cache.js'
-import { replyCost } from '../../pricing.js'
-import type { ProjectGroup, Profile, SearchHit, SessionDetail, SessionItem, SessionSummary, TokenCounts, UsageByDay } from '../../provider.js'
+import { contextWindow, replyCost } from '../../pricing.js'
+import type { Compaction, ContextPoint, ProjectGroup, Profile, SearchHit, SessionDetail, SessionItem, SessionSummary, TokenCounts, UsageByDay } from '../../provider.js'
 import { redactText } from '../../redact.js'
 import { encodeProjectPath, guessProjectPath } from './pathcodec.js'
 
-const CACHE_VERSION = 6
+const CACHE_VERSION = 7
 const SEARCH_PROMPTS = 40 // prompts kept per session for search
 const SEARCH_PROMPT_CHARS = 300
 const TOOL_INPUT_CHARS = 2000
@@ -173,6 +173,31 @@ function addUsage(r: Rec, usage: UsageByDay, seen: Set<string>) {
   t.via[viaOf(r.requestId)]++
 }
 
+/** Context sent with a main-conversation reply (new + cached input), once per message id; null otherwise. */
+function replyContext(r: Rec, seen: Set<string>): { tokens: number; model: string } | null {
+  if (r.type !== 'assistant' || r.isSidechain) return null
+  const msg = message(r) as { id?: string; model?: string; usage?: Record<string, unknown> } | null
+  const u = msg?.usage
+  if (!u || !msg?.model || msg.model === '<synthetic>') return null
+  if (msg.id) {
+    if (seen.has(msg.id)) return null
+    seen.add(msg.id)
+  }
+  const n = (v: unknown) => (typeof v === 'number' ? v : 0)
+  return { tokens: n(u.input_tokens) + n(u.cache_read_input_tokens) + n(u.cache_creation_input_tokens), model: msg.model }
+}
+
+function compactionOf(r: Rec): Compaction | null {
+  if (r.type !== 'system' || r.subtype !== 'compact_boundary') return null
+  const m = (r.compactMetadata ?? {}) as { trigger?: unknown; preTokens?: unknown; postTokens?: unknown }
+  return {
+    at: ts(r),
+    trigger: typeof m.trigger === 'string' ? m.trigger : null,
+    before: typeof m.preTokens === 'number' ? m.preTokens : null,
+    after: typeof m.postTokens === 'number' ? m.postTokens : null,
+  }
+}
+
 export function sumUsage(usage: UsageByDay): TokenCounts {
   const total = emptyTokens()
   for (const models of Object.values(usage)) for (const t of Object.values(models)) addTokens(total, t)
@@ -225,9 +250,15 @@ async function summarize(file: string, projectDir: string, size: number, mtimeMs
   const plans = new Set<string>()
   const usage: UsageByDay = {}
   const seenReplies = new Set<string>()
+  const seenContext = new Set<string>()
+  // Declared with `as` so TypeScript doesn't narrow it to null before the loop assigns it.
+  let ctx = null as { tokens: number; peak: number; model: string | null; compactions: number } | null
 
   for await (const r of records(file)) {
     addUsage(r, usage, seenReplies) // sidechain (sub-agent) replies use tokens too
+    const c = replyContext(r, seenContext)
+    if (c) ctx = { tokens: c.tokens, peak: Math.max(ctx?.peak ?? 0, c.tokens), model: c.model, compactions: ctx?.compactions ?? 0 }
+    if (compactionOf(r)) ctx = { tokens: ctx?.tokens ?? 0, peak: ctx?.peak ?? 0, model: ctx?.model ?? null, compactions: (ctx?.compactions ?? 0) + 1 }
     if (r.isSidechain) continue
     const t = ts(r)
     if (t !== null) {
@@ -289,6 +320,7 @@ async function summarize(file: string, projectDir: string, size: number, mtimeMs
     size,
     mtimeMs,
     tokens: emptyTokens(),
+    context: ctx ? { ...ctx, window: contextWindow(ctx.model) } : null,
   }
   const sub = await subagentFiles(file)
   for (const f of sub.files) await scanSubagent(f, plans, usage, seenReplies)
@@ -477,6 +509,17 @@ function resultText(content: unknown): string {
     .join('\n')
 }
 
+const MAX_CONTEXT_POINTS = 300
+
+/** Keeps every n-th point (and the last) so a long conversation still draws quickly. */
+function thin<T>(points: T[], max: number): T[] {
+  if (points.length <= max) return points
+  const step = points.length / max
+  const out = Array.from({ length: max - 1 }, (_, i) => points[Math.floor(i * step)])
+  out.push(points[points.length - 1])
+  return out
+}
+
 export async function readSession(profile: Profile, projectDir: string, id: string): Promise<SessionDetail | null> {
   if (!SESSION_FILE.test(`${id}.jsonl`) || projectDir.includes('/') || projectDir.includes('..')) return null
   const file = path.join(profile.root, 'projects', projectDir, `${id}.jsonl`)
@@ -486,7 +529,14 @@ export async function readSession(profile: Profile, projectDir: string, id: stri
   const items: SessionItem[] = []
   const tools = new Map<string, Extract<SessionItem, { kind: 'tool' }>>()
   let thinkingBlocks = 0
+  const context: ContextPoint[] = []
+  const compactions: Compaction[] = []
+  const seenContext = new Set<string>()
   for await (const r of records(file)) {
+    const c = replyContext(r, seenContext)
+    if (c) context.push({ at: ts(r), tokens: c.tokens })
+    const compaction = compactionOf(r)
+    if (compaction) compactions.push(compaction)
     if (r.isSidechain) continue
     const at = ts(r)
     if (r.type === 'assistant') {
@@ -519,5 +569,5 @@ export async function readSession(profile: Profile, projectDir: string, id: stri
 
   const entries = await buildIndex(profile)
   const summary = entries[`${projectDir}/${id}.jsonl`]?.summary ?? (await summarize(file, projectDir, st.size, st.mtimeMs)).summary
-  return { summary, items, thinkingBlocks }
+  return { summary, items, thinkingBlocks, context: thin(context, MAX_CONTEXT_POINTS), compactions }
 }

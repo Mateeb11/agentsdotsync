@@ -52,6 +52,27 @@ export interface SessionSummary {
   size: number
   mtimeMs: number
   tokens: TokenCounts
+  context: ContextInfo | null
+}
+
+export interface ContextInfo {
+  tokens: number
+  peak: number
+  window: number
+  model: string | null
+  compactions: number
+}
+
+export interface ContextPoint {
+  at: number | null
+  tokens: number
+}
+
+export interface Compaction {
+  at: number | null
+  trigger: string | null
+  before: number | null
+  after: number | null
 }
 
 export interface ProjectGroup {
@@ -87,6 +108,8 @@ export interface SessionDetail {
   summary: SessionSummary
   items: SessionItem[]
   thinkingBlocks: number
+  context: ContextPoint[]
+  compactions: Compaction[]
 }
 
 export interface SearchHit {

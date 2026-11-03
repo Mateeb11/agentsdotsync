@@ -27,6 +27,27 @@ export interface SessionSummary {
   size: number
   mtimeMs: number
   tokens: TokenCounts // this conversation and its sub-agents
+  context: ContextInfo | null // size of the main conversation at its last reply (sub-agents have their own)
+}
+
+export interface ContextInfo {
+  tokens: number // context sent with the last reply: new + cached input
+  peak: number
+  window: number // the model's context window
+  model: string | null
+  compactions: number
+}
+
+export interface ContextPoint {
+  at: number | null
+  tokens: number
+}
+
+export interface Compaction {
+  at: number | null
+  trigger: string | null // "auto" or "manual"
+  before: number | null
+  after: number | null
 }
 
 export interface TokenCounts {
@@ -76,6 +97,8 @@ export interface SessionDetail {
   summary: SessionSummary
   items: SessionItem[]
   thinkingBlocks: number // hidden from the view, counted only
+  context: ContextPoint[] // context size at each main-conversation reply (at most a few hundred points)
+  compactions: Compaction[]
 }
 
 export interface SearchHit {
