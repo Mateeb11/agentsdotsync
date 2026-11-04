@@ -349,7 +349,11 @@ export function registerCloudRoutes(app: Hono, ctx: CloudRouteContext) {
   app.post('/api/sync/devices/:id/forget', async (c) => {
     try {
       const b = await body(c)
-      const r = await engine.forgetDevice({ folder: folder(), deviceId: c.req.param('id'), undo: b.undo === true })
+      const f = folder()
+      const deviceId = c.req.param('id')
+      // remember its name, so it stays recognizable in the list once its files are gone
+      const name = b.undo === true ? undefined : (await engine.listDevices({ folder: f }).catch(() => [])).find((d) => d.id === deviceId)?.name
+      const r = await engine.forgetDevice({ folder: f, deviceId, undo: b.undo === true, name })
       lastPreview = null
       return c.json(r)
     } catch (e) {

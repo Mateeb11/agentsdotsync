@@ -198,7 +198,14 @@ describe('M5/M7 routes', () => {
     expect(f.status).toBe(200)
     expect(f.json.forgotten).toEqual(['bbbbbbbbbb'])
     const d = await A.req('/api/sync/devices')
-    expect(d.json.find((x: { id: string }) => x.id === 'bbbbbbbbbb')).toMatchObject({ forgotten: true })
+    expect(d.json.find((x: { id: string }) => x.id === 'bbbbbbbbbb')).toMatchObject({ forgotten: true, name: 'b' })
+    // still listed (to undo) once its files are gone from the folder
+    const listFile = readdirSync(path.join(cloudFolder, 'AgentsDotSync', 'claude', 'default', 'devices')).find((n) => n.startsWith('bbbbbbbbbb'))!
+    const listPath = path.join(cloudFolder, 'AgentsDotSync', 'claude', 'default', 'devices', listFile)
+    const saved = readFileSync(listPath)
+    rmSync(listPath)
+    expect((await A.req('/api/sync/devices')).json.find((x: { id: string }) => x.id === 'bbbbbbbbbb')).toMatchObject({ forgotten: true, name: 'b' })
+    writeFileSync(listPath, saved)
     const u = await A.req('/api/sync/devices/bbbbbbbbbb/forget', 'POST', { undo: true })
     expect(u.json.forgotten).toEqual([])
     expect((await A.req('/api/sync/devices')).json.find((x: { id: string }) => x.id === 'bbbbbbbbbb').forgotten).toBeUndefined()

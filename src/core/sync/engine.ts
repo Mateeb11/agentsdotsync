@@ -194,7 +194,7 @@ export interface SyncEngine {
   cleanupPreview(args: { folder: string; keyStore?: KeyStore }): Promise<CleanupPreview>
   cleanup(args: { folder: string; previewId: string; keyStore?: KeyStore }): Promise<{ removed: number; bytes: number }>
   /** Ignore another device's list from now on (or again listen to it with `undo`). Only this device's choice. */
-  forgetDevice(args: { folder: string; deviceId: string; undo?: boolean }): Promise<{ forgotten: string[] }>
+  forgetDevice(args: { folder: string; deviceId: string; undo?: boolean; name?: string }): Promise<{ forgotten: string[] }>
   /** Open sessions other devices (or this one) show live through tail files. */
   liveSessions(args: { folder: string; profile: string; fromDevice?: string; keyStore?: KeyStore }): Promise<LiveSession[]>
   /** New lines of a session since byte `since` (0 = from the start), from its tail file or, once ended, its list entry. */
@@ -487,6 +487,8 @@ export function createSyncEngine(opts: EngineOptions = {}): SyncEngine {
         }
       }
       for (const f of (await readOtherSettings(storage, key, dev.id).catch(() => ({ files: [] }))).files) summary(f.device)
+      // forgotten devices stay listed (so they can be un-forgotten) even once their files are gone from the folder
+      for (const [id, f] of Object.entries((await loadFolderState(cache(), meta.folderId, dev.id)).forgotten)) if (!out.has(id)) summary({ id, name: f.name })
       return [...out.values()].sort((a, b) => Number(b.self) - Number(a.self) || a.name.localeCompare(b.name))
     },
 
@@ -635,7 +637,7 @@ export function createSyncEngine(opts: EngineOptions = {}): SyncEngine {
       }
     },
 
-    async forgetDevice({ folder, deviceId, undo }) {
+    async forgetDevice({ folder, deviceId, undo, name }) {
       if (!DEVICE_ID_PATTERN.test(deviceId)) throw new Error('Not a device id.')
       const storage = storageFor(folder)
       const meta = await readMeta(storage)
@@ -644,7 +646,7 @@ export function createSyncEngine(opts: EngineOptions = {}): SyncEngine {
       if (deviceId === dev.id) throw new Error('This computer can\'t forget itself.')
       const st = await loadFolderState(cache(), meta.folderId, dev.id)
       if (undo) delete st.forgotten[deviceId]
-      else st.forgotten[deviceId] = { name: st.forgotten[deviceId]?.name ?? deviceId, at: new Date(now()).toISOString() }
+      else st.forgotten[deviceId] = { name: name?.trim().slice(0, 100) || (st.forgotten[deviceId]?.name ?? deviceId), at: new Date(now()).toISOString() }
       await saveFolderState(cache(), meta.folderId, st)
       previews.clear()
       cleanups.clear()

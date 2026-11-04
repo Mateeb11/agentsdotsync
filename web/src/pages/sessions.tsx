@@ -263,7 +263,7 @@ function LivePanel(props: { live: LiveSession[]; loading: boolean; sessionDirs: 
 function RemotePanel({ sessionDirs }: { sessionDirs: Map<string, string> }) {
   const { sessions, data } = useRemoteLive()
   if (!data?.setUp || !sessions.length) return null
-  const to = (r: RemoteLiveSession) => `${sessionPath(sessionDirs.get(r.sessionId) ?? r.projectDir ?? '_', r.sessionId)}?device=${r.device.id}`
+  const to = (r: RemoteLiveSession) => `${sessionPath(sessionDirs.get(r.sessionId) ?? '_', r.sessionId)}?device=${r.device.id}`
   return (
     <Card>
       <CardHeader>
