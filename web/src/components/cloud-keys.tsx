@@ -6,6 +6,7 @@ import { Check, Copy, Download, KeyRound, Lock, LockOpen, LogOut, RefreshCw, Shi
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
+import { EncryptionBlock, StartOverBlock } from '@/components/cloud-encryption'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -54,8 +55,20 @@ export function CloudKeys({ root }: { root: string }) {
         }}
       />
     )
-  if (!st.unlocked) return <UnlockCard onDone={refresh} />
-  return <CloudReady data={data} root={root} onChange={refresh} />
+  if (!st.unlocked)
+    return (
+      <>
+        <UnlockCard onDone={refresh} />
+        <StartOverBlock folder={st.folder} root={root} />
+      </>
+    )
+  return (
+    <>
+      <CloudReady data={data} root={root} onChange={refresh} />
+      <EncryptionBlock data={data} />
+      <StartOverBlock folder={st.folder} root={root} />
+    </>
+  )
 }
 
 function Block({ title, children }: { title?: ReactNode; children: ReactNode }) {
@@ -415,7 +428,7 @@ function CloudReady({ data, root, onChange }: { data: CloudStatusResponse; root:
         <Button size="sm" render={<Link to="/sync" />} nativeButton={false}>
           <RefreshCw /> Open Sync
         </Button>
-        {st.encrypted && (
+        {st.encrypted && !st.migrating && (
           <>
             <Button size="sm" variant="outline" onClick={() => setDialog('passphrase')}>
               <KeyRound /> Change passphrase

@@ -374,12 +374,73 @@ export interface CloudStatus {
   setUp: boolean
   encrypted: boolean | null
   unlocked: boolean
-  migrating: { to: string; by: string; startedAt: string } | null
+  migrating: Migrating | null
   device: DeviceInfo
   createdAt: string | null
   lastSync: Record<string, string>
   conflictedCopies: string[]
   error: string | null
+}
+
+export interface Migrating {
+  to: 'encrypted' | 'plain'
+  by: string
+  byName?: string
+  startedAt: string
+  phase?: 'copying' | 'following'
+  done?: number
+  total?: number
+}
+
+export interface EncryptionSwitchResult {
+  to: 'encrypted' | 'plain'
+  phase: 'copying' | 'following' | 'done'
+  recoveryWords: string[] | null
+  confirmIndexes?: number[]
+  pending: DeviceInfo[]
+  done: number
+  total: number
+  removedBlobs: number
+}
+
+export interface CleanupPreview {
+  id: string
+  folder: string
+  count: number
+  bytes: number
+  profiles: Record<string, { count: number; bytes: number }>
+  skippedProfiles: { profile: string; reason: string }[]
+}
+
+export interface RemoteLiveSession {
+  device: DeviceInfo
+  name: string
+  sessionId: string
+  size: number
+  updatedAt: string
+  title: string | null
+  projectPath: string | null
+  projectDir: string | null
+}
+
+export interface RemoteLiveList {
+  setUp: boolean
+  sessions: RemoteLiveSession[]
+  error: string | null
+}
+
+export interface LiveRead {
+  device: DeviceInfo
+  live: boolean
+  updatedAt: string
+  nextPos: number
+  reset: boolean
+  projectPath: string | null
+  projectDir: string | null
+  items: SessionItem[]
+  toolResults: { id: string; result: string; isError: boolean }[]
+  thinkingBlocks: number
+  info: { title: string | null; cwd: string | null; model: string | null; startedAt: number | null; lastAt: number | null }
 }
 
 export interface CloudStatusResponse {
@@ -447,6 +508,8 @@ export interface SyncPreview {
   conflictedCopies: string[]
   duplicateDevice: boolean
   settings: Record<string, DeviceInfo>
+  /** Sync is paused (an encryption switch); every list is empty. */
+  paused?: { reason: 'encryption-switch'; by: DeviceInfo; self: boolean; message: string }
 }
 
 export interface SyncApplyResult {
@@ -463,6 +526,7 @@ export interface SyncDevice {
   profiles: string[]
   files: number
   inUse: number
+  forgotten?: boolean
 }
 
 export type SessionSyncState = { state: 'synced' | 'waiting' | 'in-use' | 'conflict'; device?: string }
@@ -537,6 +601,16 @@ export const api = {
   syncPreview: (profiles?: string[]) => post<SyncPreview>('/api/sync/preview', profiles ? { profiles } : {}),
   syncApply: (previewId: string, resolutions: Record<string, string>) => post<SyncApplyResult>('/api/sync/apply', { previewId, resolutions }),
   syncDevices: () => get<SyncDevice[]>('/api/sync/devices'),
+  cloudEncryption: (body: { to: 'encrypted' | 'plain'; passphrase?: string; confirm?: string }) => post<EncryptionSwitchResult>('/api/cloud/encryption', body),
+  cloudEncryptionFinish: (force: boolean) => post<EncryptionSwitchResult>('/api/cloud/encryption/finish', { force }),
+  cloudStartOver: (confirm: string) => post<{ removed: number }>('/api/cloud/start-over', { confirm }),
+  cleanupPreview: () => post<CleanupPreview>('/api/sync/cleanup/preview', {}),
+  cleanup: (previewId: string) => post<{ removed: number; bytes: number }>('/api/sync/cleanup', { previewId }),
+  forgetDevice: (id: string, undo: boolean) => post<{ forgotten: string[] }>(`/api/sync/devices/${q(id)}/forget`, { undo }),
+  syncTails: () => post<unknown>('/api/sync/tails', {}),
+  remoteLive: (profile: string) => get<RemoteLiveList>(`/api/sync/live?profile=${q(profile)}`),
+  liveRead: (profile: string, session: string, device: string | undefined, since: number) =>
+    get<LiveRead>(`/api/sync/live/${q(profile)}/${q(session)}?since=${since}${device ? `&device=${q(device)}` : ''}`),
   syncSessions: (profile: string) => get<SyncSessions>(`/api/sync/sessions?profile=${q(profile)}`),
   allProfiles: (provider: string) => get<Profile[]>(`/api/${provider}/profiles?all=1`),
   usage: (provider: string, profile: string) => get<UsageView>(`/api/${provider}/${profile}/usage`),
