@@ -3,6 +3,7 @@ import { ArrowUp, Cloud, CloudOff, HardDrive, Laptop, Lock, Package, RefreshCw, 
 import { useEffect, useState, type ReactNode } from 'react'
 import { useLocation } from 'react-router-dom'
 import { toast } from 'sonner'
+import { BackgroundSync } from '@/components/background-sync'
 import { CloudKeys, useCloudStatus } from '@/components/cloud-keys'
 import { OpenInMenu } from '@/components/open-in-menu'
 import { Badge } from '@/components/ui/badge'
@@ -495,6 +496,7 @@ function CloudSection({ onReset }: { onReset: () => void }) {
         </div>
       </div>
       {active && <CloudKeys root={root} />}
+      {active && setUp && <BackgroundSync />}
       <Row label="Device name" hint="How this computer is shown on your other devices." machine fileOnly={false}>
         <DeviceName value={s.deviceName} onChange={(v) => update({ cloud: { deviceName: v } })} />
       </Row>

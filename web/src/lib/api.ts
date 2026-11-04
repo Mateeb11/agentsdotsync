@@ -617,3 +617,55 @@ export const api = {
   openIn: (provider: string, profile: string, app: string, target: OpenTarget) =>
     post<{ ok: true }>(`/api/${provider}/${profile}/open`, { app, ...target }),
 }
+
+// ---------- background sync (M6) ----------
+
+export type DaemonRunOutcome = 'applied' | 'up-to-date' | 'conflicts' | 'paused' | 'locked' | 'busy' | 'duplicate-device' | 'off' | 'not-set-up' | 'error'
+
+export interface DaemonRunCounts {
+  uploads: number
+  downloads: number
+  updates: number
+  merges: number
+  conflicts: number
+  skipped: number
+  errors: number
+}
+
+export interface DaemonStatusFile {
+  pid: number
+  startedAt: string
+  updatedAt: string
+  stoppedAt: string | null
+  state: 'idle' | 'syncing' | 'stopped'
+  folder: string | null
+  autoSync: boolean
+  intervalMs: number
+  lastRun: { at: string; durationMs: number; outcome: DaemonRunOutcome; message: string | null; counts: DaemonRunCounts; written: number } | null
+  lastApplied: string | null
+  needsAttention: { conflicts: number; locked: boolean; paused: string | null; errors: string[] }
+  nextRun: string | null
+  lastTails: string | null
+}
+
+export interface DaemonInfo {
+  platform: string
+  supported: boolean
+  installed: boolean
+  loaded: boolean | null
+  running: boolean
+  pid: number | null
+  file: string | null
+  logFile: string
+  statusFile: string
+  status: DaemonStatusFile | null
+  /** cloud.autoSync (follows you to other devices). */
+  autoSync: boolean
+}
+
+export const daemonApi = {
+  status: () => get<DaemonInfo>('/api/sync/daemon'),
+  install: () => post<DaemonInfo>('/api/sync/daemon/install', {}),
+  uninstall: () => post<DaemonInfo>('/api/sync/daemon/uninstall', {}),
+  openLog: (app: string) => post<{ ok: true }>('/api/sync/daemon/open-log', { app }),
+}
