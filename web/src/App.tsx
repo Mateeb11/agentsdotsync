@@ -9,7 +9,7 @@ import { ThemeToggle } from '@/components/theme-toggle'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import { ApiError } from '@/lib/api'
+import { api, ApiError } from '@/lib/api'
 import { ProfileProvider, useProfile } from '@/lib/profile-context'
 import { SettingsProvider, useSettings } from '@/lib/settings'
 import { AppStatePage } from '@/pages/app-state'
@@ -59,6 +59,20 @@ function StartPage() {
   return null
 }
 
+/** While the UI is open (and visible), this computer's open sessions are written to the cloud folder's tails every 15 s, so
+ * other devices can follow them live. The server skips it when sync isn't set up. */
+function TailWriter() {
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState === 'visible') api.syncTails().catch(() => {})
+    }
+    tick()
+    const t = setInterval(tick, 15_000)
+    return () => clearInterval(t)
+  }, [])
+  return null
+}
+
 function Pages() {
   const { profile, isLoading, error } = useProfile()
   if (error) {
@@ -97,6 +111,7 @@ export default function App() {
           <BrowserRouter>
             <SettingsProvider>
               <StartPage />
+              <TailWriter />
               <ProfileProvider>
                 <SidebarProvider>
                   <AppSidebar />
