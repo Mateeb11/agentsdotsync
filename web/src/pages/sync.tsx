@@ -16,19 +16,25 @@ import {
   Settings2,
   ShieldCheck,
   Swords,
+  Trash2,
+  Undo2,
+  UserX,
   type LucideIcon,
 } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
+import { Progress, migratingText } from '@/components/cloud-encryption'
 import { useCloudStatus } from '@/components/cloud-keys'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { api, type ConflictOption, type SkipReason, type SyncChange, type SyncConflict, type SyncPreview, type SyncSkipped } from '@/lib/api'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { api, type CleanupPreview, type SyncDevice, type ConflictOption, type SkipReason, type SyncChange, type SyncConflict, type SyncPreview, type SyncSkipped } from '@/lib/api'
 import { formatBytes, formatDate, timeAgo } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -66,7 +72,9 @@ export function SyncPage() {
 }
 
 function SyncReady() {
-  const { data } = useCloudStatus()
+  const { data: polled } = useQuery({ queryKey: ['cloud-status'], queryFn: api.cloudStatus, refetchInterval: (q) => (q.state.data?.status?.migrating ? 3000 : false) })
+  const { data: first } = useCloudStatus()
+  const data = polled ?? first
   const st = data!.status!
   const qc = useQueryClient()
   const [preview, setPreview] = useState<SyncPreview | null>(null)
@@ -154,7 +162,8 @@ function SyncReady() {
               ))
             )}
           </div>
-          {st.migrating && <Warning icon={RefreshCw}>The folder is switching encryption. Sync pauses until that finishes.</Warning>}
+          {st.migrating && <MigrationNote mig={st.migrating} selfId={st.device.id} />}
+          {preview?.paused && !st.migrating && <Warning icon={RefreshCw}>{preview.paused.message}</Warning>}
           <ConflictedCopies names={[...new Set([...st.conflictedCopies, ...(preview?.conflictedCopies ?? [])])]} />
           {preview?.duplicateDevice && (
             <Warning icon={Copy}>
@@ -166,7 +175,7 @@ function SyncReady() {
             <Button size="sm" variant={preview ? 'outline' : 'default'} disabled={!!busy} onClick={runPreview}>
               <RefreshCw className={cn(busy === 'preview' && 'animate-spin')} /> {preview ? 'Preview again' : 'Preview changes'}
             </Button>
-            {preview && (
+            {preview && !preview.paused && (
               <Button size="sm" disabled={!!busy} onClick={apply}>
                 <Cloud className={cn(busy === 'apply' && 'animate-pulse')} /> Sync now
               </Button>
@@ -180,7 +189,7 @@ function SyncReady() {
         </CardContent>
       </Card>
 
-      {preview && (
+      {preview && !preview.paused && (
         <Card>
           <CardHeader>
             <CardTitle className="text-base">Changes</CardTitle>
@@ -206,10 +215,15 @@ function SyncReady() {
         </Card>
       )}
 
+      <CleanupCard disabled={!!st.migrating} />
+
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Devices</CardTitle>
-          <CardDescription>Computers that sync through this folder.</CardDescription>
+          <CardDescription>
+            Computers that sync through this folder. Forget one you no longer use (sold, wiped, renamed): this computer then ignores its files when merging and
+            when cleaning up old versions. Only this computer's choice; Undo any time.
+          </CardDescription>
         </CardHeader>
         <CardContent className="px-0">
           {devices.isLoading ? (
@@ -226,17 +240,25 @@ function SyncReady() {
                   <TableHead>Last update</TableHead>
                   <TableHead>Profiles</TableHead>
                   <TableHead className="text-right">Files</TableHead>
-                  <TableHead className="pr-4 text-right">Sessions in use</TableHead>
+                  <TableHead className="text-right">Sessions in use</TableHead>
+                  <TableHead className="pr-4 text-right">
+                    <span className="sr-only">Actions</span>
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {devices.data.map((d) => (
-                  <TableRow key={d.id}>
+                  <TableRow key={d.id} className={cn(d.forgotten && 'text-muted-foreground')}>
                     <TableCell className="pl-4">
                       <span className="flex items-center gap-2">
                         <Laptop className="size-4 text-muted-foreground" />
                         {d.name}
                         {d.self && <Badge variant="secondary">This computer</Badge>}
+                        {d.forgotten && (
+                          <Badge variant="outline" className="gap-1 font-normal text-muted-foreground">
+                            <UserX className="size-3" /> Forgotten
+                          </Badge>
+                        )}
                       </span>
                     </TableCell>
                     <TableCell className="text-muted-foreground" title={d.updatedAt ? formatDate(Date.parse(d.updatedAt)) : undefined}>
@@ -244,7 +266,8 @@ function SyncReady() {
                     </TableCell>
                     <TableCell className="text-muted-foreground">{d.profiles.join(', ') || '—'}</TableCell>
                     <TableCell className="text-right tabular-nums">{d.files}</TableCell>
-                    <TableCell className="pr-4 text-right tabular-nums">{d.inUse || '—'}</TableCell>
+                    <TableCell className="text-right tabular-nums">{d.inUse || '—'}</TableCell>
+                    <TableCell className="pr-4 text-right">{!d.self && <ForgetButton device={d} />}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -257,6 +280,183 @@ function SyncReady() {
 }
 
 // ---------- pieces ----------
+
+function MigrationNote({ mig, selfId }: { mig: NonNullable<import('@/lib/api').CloudStatus['migrating']>; selfId: string }) {
+  const self = mig.by === selfId
+  const following = mig.phase === 'following'
+  return (
+    <div className="space-y-2 rounded-lg border border-[color-mix(in_oklch,var(--status-idle)_40%,transparent)] bg-[color-mix(in_oklch,var(--status-idle)_10%,transparent)] p-3 text-xs">
+      <p className="flex items-center gap-2">
+        <RefreshCw className={cn('size-4 shrink-0 text-[var(--status-idle)]', !following && 'animate-spin')} />
+        <span>
+          {self ? (
+            <>
+              {migratingText(mig, selfId)}. {following ? 'Waiting for your other computers to sync.' : 'Continue or finish it in '}
+              {!following && (
+                <Link to="/settings#cloud" className="underline underline-offset-2">
+                  Settings → Cloud
+                </Link>
+              )}
+              {following && (
+                <>
+                  {' '}
+                  <Link to="/settings#cloud" className="underline underline-offset-2">
+                    Finish it in Settings → Cloud
+                  </Link>
+                </>
+              )}
+            </>
+          ) : following ? (
+            <>{migratingText(mig, selfId)}. The copy is done: Preview and Sync now to switch this computer over.</>
+          ) : (
+            <>
+              Paused: encryption is being changed on {mig.byName ?? mig.by}
+              {mig.total ? ` — ${(mig.done ?? 0).toLocaleString()}/${mig.total.toLocaleString()}` : ''}. Sync resumes when that finishes.
+            </>
+          )}
+        </span>
+      </p>
+      {!following && <Progress done={mig.done ?? 0} total={mig.total ?? 0} className="pl-6" />}
+    </div>
+  )
+}
+
+function CleanupCard({ disabled }: { disabled: boolean }) {
+  const [preview, setPreview] = useState<CleanupPreview | null>(null)
+  const [busy, setBusy] = useState<'preview' | 'remove' | null>(null)
+  const qc = useQueryClient()
+  const look = async () => {
+    setBusy('preview')
+    try {
+      setPreview(await api.cleanupPreview())
+    } catch (e) {
+      toast.error((e as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
+  const remove = async () => {
+    if (!preview) return
+    setBusy('remove')
+    try {
+      const r = await api.cleanup(preview.id)
+      toast.success(`Removed ${r.removed.toLocaleString()} old version${r.removed === 1 ? '' : 's'} (${formatBytes(r.bytes)}).`, {
+        description: 'Your cloud service keeps deleted files in its trash for a while (Google Drive: 30 days); empty it to free the space now.',
+        duration: 10_000,
+      })
+      setPreview(null)
+      qc.invalidateQueries({ queryKey: ['sync-devices'] })
+    } catch (e) {
+      toast.error((e as Error).message)
+      if ((e as { status?: number }).status === 409) setPreview(null)
+    } finally {
+      setBusy(null)
+    }
+  }
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">Clean up old versions</CardTitle>
+        <CardDescription>
+          Files in the cloud folder that no device uses any more (earlier versions of settings and sessions). They are your version history until you remove
+          them. Files from the last hour and anything a device still lists are kept.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        {preview && (
+          <div className="rounded-lg border bg-muted/30 p-3">
+            {preview.count === 0 ? (
+              <p className="text-muted-foreground">Nothing to clean up.</p>
+            ) : (
+              <p>
+                <span className="font-medium tabular-nums">{preview.count.toLocaleString()}</span> old version{preview.count === 1 ? '' : 's'},{' '}
+                <span className="font-medium tabular-nums">{formatBytes(preview.bytes)}</span>
+                {Object.keys(preview.profiles).length > 1 &&
+                  ` (${Object.entries(preview.profiles)
+                    .map(([p, v]) => `${p}: ${v.count}`)
+                    .join(', ')})`}
+              </p>
+            )}
+            {preview.skippedProfiles.length > 0 && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                Not checked: {preview.skippedProfiles.map((s) => `${s.profile} (${s.reason})`).join(', ')}
+              </p>
+            )}
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="outline" disabled={disabled || !!busy} onClick={look}>
+            <RefreshCw className={cn(busy === 'preview' && 'animate-spin')} /> {preview ? 'Check again' : 'Check'}
+          </Button>
+          {preview && preview.count > 0 && (
+            <Button size="sm" variant="destructive" disabled={!!busy} onClick={remove}>
+              <Trash2 /> Remove {preview.count.toLocaleString()}
+            </Button>
+          )}
+          <span className="text-xs text-muted-foreground">
+            {disabled ? 'Not while encryption is being changed.' : 'Removed files go to your cloud service\'s trash (Google Drive keeps them 30 days).'}
+          </span>
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
+function ForgetButton({ device }: { device: SyncDevice }) {
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const qc = useQueryClient()
+  const run = async (undo: boolean) => {
+    setBusy(true)
+    try {
+      await api.forgetDevice(device.id, undo)
+      toast.success(undo ? `${device.name} is back: its files are used again.` : `Forgot ${device.name}.`)
+      setOpen(false)
+      for (const k of ['sync-devices', 'sync-sessions', 'sync-live']) qc.invalidateQueries({ queryKey: [k] })
+    } catch (e) {
+      toast.error((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (device.forgotten)
+    return (
+      <Button size="sm" variant="ghost" disabled={busy} onClick={() => run(true)}>
+        <Undo2 /> Undo
+      </Button>
+    )
+  return (
+    <>
+      <Tooltip>
+        <TooltipTrigger render={<Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => setOpen(true)} />}>
+          <UserX /> Forget
+        </TooltipTrigger>
+        <TooltipContent>Ignore this device's files from now on (this computer only)</TooltipContent>
+      </Tooltip>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Forget {device.name}?</DialogTitle>
+            <DialogDescription>For a computer you no longer use. Nothing is deleted now.</DialogDescription>
+          </DialogHeader>
+          <ul className="list-disc space-y-1 pl-5 text-sm">
+            <li>This computer stops taking sessions and settings from {device.name}, and stops waiting for it.</li>
+            <li>Clean up old versions may then remove files only {device.name} still used.</li>
+            <li>If {device.name} syncs again, its files are still ignored here until you press Undo.</li>
+          </ul>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button disabled={busy} onClick={() => run(false)}>
+              <UserX /> Forget {device.name}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  )
+}
 
 function Warning({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
   return (
