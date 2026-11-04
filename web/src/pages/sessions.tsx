@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Brain, ChevronRight, FolderOpen, FolderX, History, MonitorDot, Search, TerminalSquare } from 'lucide-react'
+import { Brain, ChevronRight, Eye, FolderOpen, FolderX, History, Laptop, MonitorDot, Search, TerminalSquare } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ContextMeter } from '@/components/context-meter'
@@ -15,10 +15,11 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { api, type ContextInfo, type LiveSession, type ProjectGroup } from '@/lib/api'
+import { api, type ContextInfo, type LiveSession, type ProjectGroup, type RemoteLiveSession } from '@/lib/api'
 import { duration, formatBytes, formatUSD, modelName, timeAgo } from '@/lib/format'
 import { useLive } from '@/lib/live'
 import { useProfile } from '@/lib/profile-context'
+import { useRemoteLive } from '@/lib/remote-live'
 import { cn } from '@/lib/utils'
 import { useSetting } from '@/lib/settings'
 
@@ -64,6 +65,7 @@ export function SessionsPage() {
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       <LivePanel live={live} loading={liveLoading} sessionDirs={sessionDirs} contexts={contexts} />
+      <RemotePanel sessionDirs={sessionDirs} />
       <EndedPanel groups={withSessions} stateOf={stateOf} loading={isLoading} />
 
       <div className="flex flex-wrap items-center gap-3">
@@ -253,6 +255,46 @@ function LivePanel(props: { live: LiveSession[]; loading: boolean; sessionDirs: 
           })}
         </CardContent>
       )}
+    </Card>
+  )
+}
+
+/** Sessions open on other devices (their live tails in the cloud folder); each opens a view-only live view. */
+function RemotePanel({ sessionDirs }: { sessionDirs: Map<string, string> }) {
+  const { sessions, data } = useRemoteLive()
+  if (!data?.setUp || !sessions.length) return null
+  const to = (r: RemoteLiveSession) => `${sessionPath(sessionDirs.get(r.sessionId) ?? r.projectDir ?? '_', r.sessionId)}?device=${r.device.id}`
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <Laptop className="size-4 text-primary" />
+          Open on other devices
+        </CardTitle>
+        <CardDescription>
+          {sessions.length} session{sessions.length === 1 ? '' : 's'} open elsewhere, read through the cloud folder. View only; they sync here once they have ended.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        {sessions.map((r) => (
+          <Link key={`${r.device.id}-${r.sessionId}`} to={to(r)}>
+            <div className="rounded-lg border p-3 transition-colors hover:border-primary/40 hover:bg-accent/40">
+              <div className="flex items-center gap-2">
+                <Badge variant="outline" className="gap-1.5 border-primary/40 font-normal text-primary">
+                  <span className="size-1.5 animate-pulse rounded-full bg-primary" />
+                  {r.device.name}
+                </Badge>
+                <span className="truncate text-sm font-medium">{r.title ?? r.sessionId.slice(0, 8)}</span>
+              </div>
+              <div className="mt-2 truncate text-xs text-muted-foreground">{r.projectPath ?? '—'}</div>
+              <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Eye className="size-3.5" /> View only · written {timeAgo(Date.parse(r.updatedAt))} · {formatBytes(r.size)}
+                {!sessionDirs.has(r.sessionId) && ' · not on this computer yet'}
+              </div>
+            </div>
+          </Link>
+        ))}
+      </CardContent>
     </Card>
   )
 }
