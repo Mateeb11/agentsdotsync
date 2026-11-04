@@ -140,7 +140,7 @@ async function liveIdsFor(ctx: ProfileContext): Promise<Set<string> | undefined>
 }
 
 async function scanFor(ctx: ProfileContext, state: SyncState): Promise<ScanResult> {
-  return scanProfile(ctx.profile, { home: ctx.home, now: ctx.now(), liveIds: await liveIdsFor(ctx), hashCache: state.hashCache, knownProjects: state.projectDirs, stripMcpSecrets: ctx.key === null })
+  return scanProfile(ctx.profile, { home: ctx.home, now: ctx.now(), liveIds: await liveIdsFor(ctx), hashCache: state.hashCache, knownProjects: state.projectDirs, stripMcpSecrets: ctx.key === null, written: state.written })
 }
 
 export async function previewProfile(ctx: ProfileContext): Promise<ProfilePlan> {
@@ -424,6 +424,7 @@ export async function applyProfile(plan: ProfilePlan, resolutions: Record<string
       if (await backup(abs, path.join(backupRoot, w.rel))) result.backups.push(path.join(backupRoot, w.rel))
       await writeAtomic(abs, w.bytes, w.exec)
       result.written.push(w.rel)
+      ;(state.written ??= {})[w.rel] = sha256(w.bytes)
       const m = w.rel.match(/^projects\/([^/]+)\//)
       if (m && !plan.scan.projectPaths.has(m[1]!)) {
         // remember which project a folder we created belongs to (its transcripts name another machine's path)

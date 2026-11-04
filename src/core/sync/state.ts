@@ -23,6 +23,8 @@ export interface SyncState {
   lastSyncAt: string | null
   /** Project folders this device created from other devices' files: folder name → $HOME-templated project path. */
   projectDirs: Record<string, string>
+  /** Files this device's sync wrote locally: rel → sha256 of what it wrote. */
+  written?: Record<string, string>
 }
 
 export const emptyState = (deviceId: string): SyncState => ({

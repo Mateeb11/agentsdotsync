@@ -46,6 +46,8 @@ export interface ScanOptions {
   knownProjects?: Record<string, string>
   /** Leave MCP servers' `env` and `headers` out of the .claude.json part (plain, unencrypted sync). */
   stripMcpSecrets?: boolean
+  /** Files sync itself wrote (rel → sha256): a recent mtime with that content isn't an edit, so not "in use". */
+  written?: Record<string, string>
 }
 
 export interface ScanResult {
@@ -92,7 +94,7 @@ export async function scanProfile(profile: Profile, opts: ScanOptions): Promise<
     }
     const name = toLogical(rel, opts.home, projectPaths)
     const sid = sessionIdOf(name) ?? parentSessionOf(name)
-    const inUse = !!sid && (live.has(sid) || now - st.mtimeMs < QUIET_MS)
+    const inUse = !!sid && (live.has(sid) || (now - st.mtimeMs < QUIET_MS && opts.written?.[rel] !== hash.sha256))
     files.set(name, {
       name,
       rel,
