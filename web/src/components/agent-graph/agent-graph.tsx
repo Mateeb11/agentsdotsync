@@ -53,6 +53,32 @@ const isTyping = (t: EventTarget | null) => t instanceof HTMLElement && (t.isCon
 function Graph({ data, tree, selected, onSelect, colorOf }: Props) {
   const rf = useReactFlow()
   const { resolvedTheme } = useTheme()
+  // Trackpad: two fingers left/right pans, up/down zooms around the pointer; pinch still zooms (React Flow).
+  const canvas = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = canvas.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey) return // pinch (and ctrl + wheel): React Flow zooms
+      e.preventDefault()
+      e.stopPropagation()
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientHeight : 1
+      const dx = e.deltaX * unit
+      const dy = e.deltaY * unit
+      const { x, y, zoom } = rf.getViewport()
+      if (Math.abs(dx) > Math.abs(dy)) {
+        rf.setViewport({ x: x - dx, y, zoom })
+        return
+      }
+      const next = Math.min(1.8, Math.max(0.04, zoom * Math.exp(-dy * 0.0025)))
+      const r = el.getBoundingClientRect()
+      const mx = e.clientX - r.left
+      const my = e.clientY - r.top
+      rf.setViewport({ x: mx - (mx - x) * (next / zoom), y: my - (my - y) * (next / zoom), zoom: next })
+    }
+    el.addEventListener('wheel', onWheel, { passive: false, capture: true })
+    return () => el.removeEventListener('wheel', onWheel, { capture: true })
+  }, [rf])
   const [showCost] = useSetting('cost', 'show', true)
   const [nearLimit] = useSetting('warnings', 'contextNearLimit', 80)
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
@@ -389,7 +415,7 @@ function Graph({ data, tree, selected, onSelect, colorOf }: Props) {
           <kbd className="rounded border px-1">F</kbd> fit · <kbd className="rounded border px-1">Esc</kbd> close
         </span>
       </div>
-      <div className="relative min-h-0 flex-1">
+      <div ref={canvas} className="relative min-h-0 flex-1">
         <ReactFlow
           className="agent-flow"
           nodes={nodes}
@@ -413,6 +439,9 @@ function Graph({ data, tree, selected, onSelect, colorOf }: Props) {
           nodesDraggable={false}
           nodesConnectable={false}
           elementsSelectable={false}
+          zoomOnScroll={false}
+          zoomOnPinch
+          panOnScroll={false}
           minZoom={0.04}
           maxZoom={1.8}
           proOptions={{ hideAttribution: true }}
