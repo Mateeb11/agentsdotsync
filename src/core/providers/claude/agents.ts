@@ -274,15 +274,19 @@ async function buildRuns(sessionFile: string, title: string, now: number): Promi
   const transcripts: [string, Scan][] = [...(main ? [['main', main] as [string, Scan]] : []), ...[...agents].map(([id, a]) => [id, a.scan] as [string, Scan])]
   const spawnOwner = new Map<string, string>()
   const launchOf = new Map<string, { owner: string; toolUseId: string }>()
-  const notes = new Map<string, { owner: string; note: Notification }>()
   for (const [owner, s] of transcripts) {
     for (const id of s.spawns.keys()) spawnOwner.set(id, owner)
     for (const [toolUseId, r] of s.results) if (r.agentId) launchOf.set(r.agentId, { owner, toolUseId })
-    for (const [agentId, note] of s.notes) {
-      const prev = notes.get(agentId)
-      // the parent's own copy is the one that counts; otherwise the last seen
-      if (!prev || owner !== prev.owner) notes.set(agentId, { owner, note })
+  }
+  /** An agent's notification: its parent's copy when the parent has one, otherwise the last one seen anywhere. */
+  function noteOf(agentId: string, parentId: string): Notification | null {
+    let found: Notification | null = null
+    for (const [owner, s] of transcripts) {
+      const note = s.notes.get(agentId)
+      if (note && owner === parentId) return note
+      found = note ?? found
     }
+    return found
   }
   const resultOf = (toolUseId: string) => {
     for (const [, s] of transcripts) {
@@ -320,20 +324,28 @@ async function buildRuns(sessionFile: string, title: string, now: number): Promi
   }
 
   const depthOf = new Map<string, number>()
-  const depth = (id: string, seen = new Set<string>()): number => {
+  function depth(id: string, visiting: Set<string>): number {
     const known = depthOf.get(id)
     if (known !== undefined) return known
     const l = links.get(id)!
     let d: number
     if (!l.parent) d = l.spawnDepth ?? 1
     else if (l.parent === 'main') d = 1
-    else if (seen.has(id)) d = l.spawnDepth ?? 1 // a loop in broken data
-    else d = depth(l.parent, seen.add(id)) + 1
+    else if (visiting.has(id)) d = l.spawnDepth ?? 1 // a loop in broken data
+    else {
+      visiting.add(id)
+      d = depth(l.parent, visiting) + 1
+    }
     depthOf.set(id, d)
     return d
   }
+  const topModel = new Map<Scan, string | null>()
+  function modelOf(s: Scan): string | null {
+    if (!topModel.has(s)) topModel.set(s, modelUsage(s.usage).models[0]?.model ?? null)
+    return topModel.get(s)!
+  }
 
-  const mainModel = main ? modelUsage(main.usage).models[0]?.model ?? null : null
+  const mainModel = main ? modelOf(main) : null
   const built: Built[] = []
   const mainRun = baseRun('main', main)
   const mainStatus: AgentStatus = main && now - main.mtimeMs < RUNNING_MS ? 'running' : 'done'
@@ -361,7 +373,7 @@ async function buildRuns(sessionFile: string, title: string, now: number): Promi
     const parentId = link.parent ?? 'main'
     const spawn = link.toolUseId ? transcripts.map(([, s]) => s.spawns.get(link.toolUseId!)).find(Boolean) : undefined
     const res = link.toolUseId ? resultOf(link.toolUseId) : null
-    const note = notes.get(id)?.note ?? null
+    const note = noteOf(id, parentId)
     const noteStatus = note?.status?.toLowerCase() ?? null
 
     const immediate = res && !res.async ? res : null // a foreground agent's result
@@ -385,7 +397,7 @@ async function buildRuns(sessionFile: string, title: string, now: number): Promi
     const run: AgentRun = {
       ...base,
       parentId,
-      depth: link.parent ? depth(id) : (link.spawnDepth ?? 1),
+      depth: link.parent ? depth(id, new Set()) : (link.spawnDepth ?? 1),
       type,
       description: redactText(description),
       background: meta.requestShape === 'background' || !!res?.async || !!spawn?.background,
@@ -408,7 +420,7 @@ async function buildRuns(sessionFile: string, title: string, now: number): Promi
         sentBack: run.sentBack,
         context: { peak: run.context.peak, window: run.context.window },
         toolNames: toolTotals(scan.tools.byDay).map((t) => t.name),
-        parentModel: (parentScan ? modelUsage(parentScan.usage).models[0]?.model : null) ?? mainModel,
+        parentModel: (parentScan ? modelOf(parentScan) : null) ?? mainModel,
         costUSD: run.totals.costUSD,
       },
     })
