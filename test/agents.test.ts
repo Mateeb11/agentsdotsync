@@ -320,10 +320,10 @@ describe('agents dashboard', () => {
     expect(d.hints.find((h) => h.kind === 'expensive-model')!.message).toBe('1 Explore agent ran on Opus but only read and searched. Sonnet would likely do.')
   })
 
-  it('keeps per-agent summaries in the session index (cache version 10)', async () => {
+  it('keeps per-agent summaries in the session index (cache version 11)', async () => {
     await agentsDashboard(profile(), 'all')
     const cache = JSON.parse(readFileSync(cacheFile('claude-sessions', ROOT), 'utf8')) as { version: number; data: Record<string, { agents: { id: string }[]; agentHints: unknown[] }> }
-    expect(cache.version).toBe(10)
+    expect(cache.version).toBe(11)
     const entry = cache.data[`${DIR}/${SID}.jsonl`]
     expect(entry.agents.map((a) => a.id).sort()).toEqual(Object.values(ID).sort())
     expect(entry.agentHints.length).toBe(4)

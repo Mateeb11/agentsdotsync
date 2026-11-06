@@ -1,6 +1,7 @@
 import type { Provider } from '../../provider.js'
 import { agentsDashboard, readAgentConversation, readSessionAgents } from './agents.js'
 import { readAppState } from './appstate.js'
+import { sessionCommandCosts } from './commands.js'
 import { classify, isSecretPath } from './classify.js'
 import { readConfig } from './config.js'
 import { listMemory, readHistory } from './history.js'
@@ -32,4 +33,5 @@ export const claudeProvider: Provider = {
   readSessionAgents: (profile, dir, id) => readSessionAgents(profile, dir, id),
   readAgentConversation: (profile, dir, id, agentId) => readAgentConversation(profile, dir, id, agentId),
   agentsDashboard: (profile, period) => agentsDashboard(profile, period),
+  sessionCommands: (profile, dir, id) => sessionCommandCosts(profile, dir, id),
 }

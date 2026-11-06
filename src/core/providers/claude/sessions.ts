@@ -14,8 +14,10 @@ import { encodeProjectPath, guessProjectPath } from './pathcodec.js'
 import { listSkills } from './skills.js'
 import type { AgentHint } from '../../agents-types.js'
 import { indexSessionAgents, type AgentIndexEntry } from './agents.js'
+import type { IndexedCommandGroup } from '../../commands-types.js'
+import { CommandTally } from './commands.js'
 
-const CACHE_VERSION = 10 // 10: per-agent summaries (agents, agentHints) for the Agents dashboard
+const CACHE_VERSION = 11 // 11: cost by command (commandGroups)
 const SEARCH_PROMPTS = 40 // prompts kept per session for search
 const SEARCH_PROMPT_CHARS = 300
 const TOOL_INPUT_CHARS = 2000
@@ -110,6 +112,7 @@ interface CacheEntry {
   commands: CountsByDay // slash commands you typed, by day and name (some are skills, some built in)
   agents: AgentIndexEntry[] // compact per-sub-agent summaries for the Agents dashboard
   agentHints: AgentHint[] // this session's agent hints (per agent and duplicate prompts)
+  commandGroups: IndexedCommandGroup[] // cost by command, with numbers per day
 }
 
 // ---------- token usage ----------
@@ -346,12 +349,14 @@ async function summarize(file: string, projectDir: string, size: number, mtimeMs
   const seenContext = new Set<string>()
   const tools = new ToolTally()
   const commands: CountsByDay = {}
+  const byCommand = new CommandTally()
   // Declared with `as` so TypeScript doesn't narrow it to null before the loop assigns it.
   let ctx = null as { tokens: number; peak: number; model: string | null; compactions: number } | null
 
   for await (const r of records(file)) {
     addUsage(r, usage, seenReplies) // sidechain (sub-agent) replies use tokens too
     tools.add(r)
+    byCommand.add(r)
     const c = replyContext(r, seenContext)
     if (c) ctx = { tokens: c.tokens, peak: Math.max(ctx?.peak ?? 0, c.tokens), model: c.model, compactions: ctx?.compactions ?? 0 }
     if (compactionOf(r)) ctx = { tokens: ctx?.tokens ?? 0, peak: ctx?.peak ?? 0, model: ctx?.model ?? null, compactions: (ctx?.compactions ?? 0) + 1 }
@@ -423,7 +428,7 @@ async function summarize(file: string, projectDir: string, size: number, mtimeMs
   const sub = await subagentFiles(file)
   for (const f of sub.files) await scanSubagent(f, plans, usage, seenReplies, tools)
   summary.tokens = sumUsage(usage)
-  const agents = sub.files.length ? await indexSessionAgents(file, summary.title) : { agents: [], hints: [] }
+  const agents = sub.files.length ? await indexSessionAgents(file, summary.title) : { agents: [], hints: [], runs: [] }
   summary.agentCount = agents.agents.length
   summary.agentsCostUSD = agents.agents.reduce((sum, a) => sum + a.costUSD, 0)
   return {
@@ -439,6 +444,7 @@ async function summarize(file: string, projectDir: string, size: number, mtimeMs
     commands,
     agents: agents.agents,
     agentHints: agents.hints,
+    commandGroups: byCommand.finish(agents.runs),
   }
 }
 
@@ -581,6 +587,17 @@ export async function usageEntries(
     skills: e.skills ?? {},
     commands: e.commands ?? {},
   }))
+}
+
+/** Cost by command of every indexed conversation. */
+export async function commandEntries(profile: Profile): Promise<{ summary: SessionSummary; groups: IndexedCommandGroup[] }[]> {
+  return Object.values(await buildIndex(profile)).map((e) => ({ summary: e.summary, groups: e.commandGroups ?? [] }))
+}
+
+/** Cost by command of one conversation, or null when it isn't indexed. */
+export async function indexedCommands(profile: Profile, projectDir: string, id: string): Promise<{ summary: SessionSummary; groups: IndexedCommandGroup[] } | null> {
+  const e = (await buildIndex(profile))[`${projectDir}/${id}.jsonl`]
+  return e ? { summary: e.summary, groups: e.commandGroups ?? [] } : null
 }
 
 /** The indexed summary of one conversation, or null when it isn't indexed. */

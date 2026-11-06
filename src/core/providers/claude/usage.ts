@@ -9,7 +9,8 @@ import { PRICES_CHECKED, replyCost } from '../../pricing.js'
 import { readAccount } from './account.js'
 import { loadHistory } from './history.js'
 import { readConfig } from './config.js'
-import { addTokens, emptyTokens, knownSkills, localDay, skillTotals, toolTotals, usageEntries, type CountsByDay } from './sessions.js'
+import { aggregateCommands } from './commands.js'
+import { addTokens, commandEntries, emptyTokens, knownSkills, localDay, skillTotals, toolTotals, usageEntries, type CountsByDay } from './sessions.js'
 import { listSkills } from './skills.js'
 
 const DAY = 24 * 60 * 60 * 1000
@@ -233,5 +234,12 @@ export async function readUsage(profile: Profile): Promise<UsageView> {
       .filter(Boolean),
     tokensSince,
     longTerm: await readStatsCache(profile),
+    commands: await commandsByPeriod(profile, new Set([today]), inWeek, inMonth),
   }
+}
+
+/** Cost by command for the same three periods as the totals above. */
+async function commandsByPeriod(profile: Profile, today: Set<string>, week: Set<string>, month: Set<string>): Promise<UsageView['commands']> {
+  const entries = await commandEntries(profile)
+  return { today: aggregateCommands(entries, today), week: aggregateCommands(entries, week), month: aggregateCommands(entries, month) }
 }

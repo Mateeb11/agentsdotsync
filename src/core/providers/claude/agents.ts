@@ -510,9 +510,9 @@ export interface AgentIndexEntry {
 }
 
 /** Per-agent summaries and hints of one session, for the index (called while summarizing a transcript). */
-export async function indexSessionAgents(sessionFile: string, title: string): Promise<{ agents: AgentIndexEntry[]; hints: AgentHint[] }> {
+export async function indexSessionAgents(sessionFile: string, title: string): Promise<{ agents: AgentIndexEntry[]; hints: AgentHint[]; runs: AgentRun[] }> {
   const built = await buildRuns(sessionFile, title, Date.now())
-  if (!built) return { agents: [], hints: [] }
+  if (!built) return { agents: [], hints: [], runs: [] }
   const s = assemble('', '', built)
   const agents = s.runs
     .filter((r) => r.id !== 'main')
@@ -527,7 +527,7 @@ export async function indexSessionAgents(sessionFile: string, title: string): Pr
       startedAt: r.startedAt,
       models: r.models.map((m) => ({ model: m.model, costUSD: m.tokens.costUSD, tokens: allTokens(m.tokens) })),
     }))
-  return { agents, hints: s.hints }
+  return { agents, hints: s.hints, runs: s.runs }
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000

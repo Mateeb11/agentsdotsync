@@ -50,8 +50,8 @@ export interface ServerOptions {
 const cookieName = (port: number) => `ads_key_${port}`
 const COOKIE_MAX_AGE = 30 * 24 * 60 * 60 // remembered across browser restarts
 const APP_STATE_REL = '.claude.json'
-// costUSD, totalCostUSD, agentsCostUSD, savingUSD…
-const COST_KEY = /^(costUSD|savingUSD|[a-z]+CostUSD)$/
+// costUSD, totalCostUSD, agentsCostUSD, followUpCostUSD, avgCostPerRunUSD, savingUSD…
+const COST_KEY = /^(costUSD|savingUSD|[a-z][A-Za-z]*CostUSD|avgCostPerRunUSD)$/
 
 function sameKey(a: string | undefined, b: string): boolean {
   if (!a) return false
@@ -197,6 +197,14 @@ export function createApp(opts: ServerOptions & { key: string }) {
     if (!AGENT_ID.test(c.req.param('agentId'))) return c.json({ error: 'Invalid agent id' }, 400)
     const conv = await r.provider.readAgentConversation(r.profile, c.req.param('dir'), c.req.param('id'), c.req.param('agentId'))
     return conv ? c.json(agentCosts(conv)) : c.json({ error: 'Agent not found' }, 404)
+  })
+
+  // Cost by command of one session: costs adjusted, or null when costs are hidden in settings.
+  app.get('/api/:provider/:profile/sessions/:dir/:id/commands', async (c) => {
+    const r = await resolve(c.req.param('provider'), c.req.param('profile'))
+    if (!r?.provider.sessionCommands) return c.json({ error: 'Unknown profile' }, 404)
+    const commands = await r.provider.sessionCommands(r.profile, c.req.param('dir'), c.req.param('id'))
+    return commands ? c.json(agentCosts(commands)) : c.json({ error: 'Session not found' }, 404)
   })
 
   app.get('/api/:provider/:profile/agents', async (c) => {

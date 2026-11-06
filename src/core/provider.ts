@@ -2,6 +2,7 @@
 // Everything the UI shows goes through this interface, so new agents plug in without UI changes.
 
 import type { AgentConversation, AgentsDashboard, AgentsPeriod, SessionAgents } from './agents-types.js'
+import type { CommandUsage, SessionCommands } from './commands-types.js'
 
 export type Category = 'config' | 'sessions' | 'rebuildable' | 'machine' | 'secret' | 'unknown'
 
@@ -280,6 +281,7 @@ export interface UsageView {
     totalMessages: number | null
     models: (TokenCounts & { model: string })[]
   } | null // Claude's own /stats cache
+  commands: Record<'today' | 'week' | 'month', CommandUsage> // cost by command, per period
 }
 
 export interface Provider {
@@ -307,6 +309,8 @@ export interface Provider {
   /** One sub-agent's own conversation; null when the session or agent doesn't exist. */
   readAgentConversation?(profile: Profile, projectDir: string, id: string, agentId: string): Promise<AgentConversation | null>
   agentsDashboard?(profile: Profile, period: AgentsPeriod): Promise<AgentsDashboard>
+  /** Cost by command of one session (slash commands, /loop runs, check-ins, typed prompts). */
+  sessionCommands?(profile: Profile, projectDir: string, id: string): Promise<SessionCommands | null>
 }
 
 const providers = new Map<string, Provider>()
