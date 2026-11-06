@@ -279,6 +279,7 @@ export interface UsageView {
   topSessions: SessionSummary[]
   tokensSince: string | null
   longTerm: { lastComputed: string | null; firstSessionDate: string | null; totalSessions: number | null; totalMessages: number | null; models: (TokenCounts & { model: string })[] } | null
+  commands: Record<'today' | 'week' | 'month', CommandUsage>
 }
 
 export class ApiError extends Error {
@@ -621,6 +622,8 @@ export const api = {
   agentConversation: (provider: string, profile: string, dir: string, id: string, agentId: string) =>
     get<AgentConversation>(`/api/${provider}/${profile}/sessions/${q(dir)}/${q(id)}/agents/${q(agentId)}`),
   agentsDashboard: (provider: string, profile: string, period: AgentsPeriod) => get<AgentsDashboard>(`/api/${provider}/${profile}/agents?period=${period}`),
+  sessionCommands: (provider: string, profile: string, dir: string, id: string) =>
+    get<SessionCommands>(`/api/${provider}/${profile}/sessions/${q(dir)}/${q(id)}/commands`),
   openIn: (provider: string, profile: string, app: string, target: OpenTarget) =>
     post<{ ok: true }>(`/api/${provider}/${profile}/open`, { app, ...target }),
 }
@@ -772,4 +775,71 @@ export interface AgentsDashboard {
   sessionsByCost: { sessionId: string; dir: string; title: string; runs: number; subagentsCostUSD: number | null; share: number }[]
   hints: AgentHint[]
   daily: { date: string; runs: number; costUSD: number | null }[]
+}
+
+// ---------- cost by command (mirrors src/core/commands-types.ts) ----------
+// The session route sends null for every cost when costs are hidden in settings; the Usage page hides them itself.
+
+export type CommandKind = 'command' | 'loop' | 'goal-checkin' | 'agent-finished' | 'typed' | 'other'
+
+export interface CommandGroup {
+  key: string
+  kind: CommandKind
+  label: string
+  command?: string
+  args?: string
+  turns: number
+  uses: number
+  runs?: number
+  tokens: AgentTokens
+  agentsCostUSD: number | null
+  avgCostPerRunUSD?: number | null
+  firstAt: number | null
+  lastAt: number | null
+  intervalMs?: number
+  schedule?: string
+  followUpTurns?: number
+  followUpCostUSD?: number | null
+}
+
+export interface CommandHint {
+  kind: 'loop-interval'
+  message: string
+  savingUSD: number | null
+  avgCostPerRunUSD: number | null
+  runs: number
+  key: string
+  sessionId?: string
+  dir?: string
+}
+
+export interface SessionCommands {
+  sessionId: string
+  dir: string
+  groups: CommandGroup[]
+  totalCostUSD: number | null
+  hints: CommandHint[]
+}
+
+export interface CommandUsageRow {
+  key: string
+  kind: CommandKind
+  label: string
+  sessions: number
+  turns: number
+  uses: number
+  runs?: number
+  tokens: TokenCounts
+  agentsCostUSD: number
+  followUpTurns?: number
+  followUpCostUSD?: number
+  avgCostPerRunUSD: number | null
+  share: number
+  topSessions: { sessionId: string; dir: string; title: string; costUSD: number; turns: number; runs?: number }[]
+}
+
+export interface CommandUsage {
+  rows: CommandUsageRow[]
+  totalCostUSD: number
+  hints: CommandHint[]
 }

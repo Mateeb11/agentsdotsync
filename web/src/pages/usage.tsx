@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, Check, Copy, Gauge, History, MessagesSquare, Server, UserCheck } from 'lucide-react'
+import { AlertTriangle, Check, Copy, Gauge, History, MessagesSquare, Server, SquareSlash, UserCheck } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
+import { CommandHints, CommandTable, DetailLines, followUpLine, SessionLinks, type CommandRow } from '@/components/command-costs'
 import { ToolsSection } from '@/components/tool-usage'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -49,6 +50,7 @@ export function UsagePage() {
         <TokensChart data={data} colorOf={colorOf} />
         <ModelTable data={data} colorOf={colorOf} />
       </div>
+      <ByCommand data={data} />
       <div className="grid gap-4 lg:grid-cols-2">
         <PromptsChart data={data} />
         <HoursChart hours={data.hours} />
@@ -475,6 +477,61 @@ function ModelTable({ data, colorOf }: { data: UsageView; colorOf: Map<string, s
         </Table>
       ) : (
         <p className="text-sm text-muted-foreground">No replies in the last 30 days.</p>
+      )}
+    </ChartCard>
+  )
+}
+
+const PERIOD_TEXT = { today: 'Today', week: 'Last 7 days', month: 'Last 30 days' } as const
+
+/** What each slash command, /loop, check-in and plain prompt cost, across sessions, for the chosen period. */
+function ByCommand({ data }: { data: UsageView }) {
+  const [p] = useSetting('ui', 'usagePeriod', 'today')
+  const [showCost] = useSetting('cost', 'show', true)
+  const c = data.commands?.[p]
+  if (!c) return null
+  const rows: CommandRow[] = c.rows.map((r) => ({
+    key: r.key,
+    kind: r.kind,
+    label: r.label,
+    sessions: r.sessions,
+    turns: r.turns,
+    uses: r.uses,
+    runs: r.runs,
+    tokensIn: r.tokens.input + r.tokens.cacheRead + r.tokens.cacheWrite,
+    tokensOut: r.tokens.output,
+    costUSD: r.tokens.costUSD,
+    agentsCostUSD: r.agentsCostUSD,
+    avgCostUSD: r.avgCostPerRunUSD,
+    share: r.share,
+    details: (
+      <div className="space-y-2">
+        <DetailLines lines={[followUpLine(r.followUpTurns, r.followUpCostUSD, showCost)]} />
+        <div className="text-xs font-medium text-muted-foreground">{r.sessions > r.topSessions.length ? `Top ${r.topSessions.length} of ${r.sessions} sessions` : r.sessions === 1 ? 'Session' : 'Sessions'}</div>
+        <SessionLinks sessions={r.topSessions} showCost={showCost} />
+      </div>
+    ),
+  }))
+  return (
+    <ChartCard
+      title="By command"
+      description={
+        <>
+          {PERIOD_TEXT[p]}, all sessions. Each turn of work is counted under what started it: a slash command (with the turns it kept going on its own),
+          a <code className="font-mono text-xs">/loop</code> run, a <code className="font-mono text-xs">/goal</code> check-in, an agent finishing, or a
+          prompt you typed. Sub-agents count toward the turn that launched them.{showCost && c.totalCostUSD > 0 && ` ${formatUSD(c.totalCostUSD)} in all.`}
+        </>
+      }
+    >
+      {rows.length ? (
+        <div className="space-y-4">
+          <CommandTable rows={rows} showSessions label="Cost by command" />
+          <CommandHints hints={c.hints} linkSessions />
+        </div>
+      ) : (
+        <p className="flex items-center gap-2 text-sm text-muted-foreground">
+          <SquareSlash className="size-4" aria-hidden /> No turns in this period.
+        </p>
       )}
     </ChartCard>
   )

@@ -3,6 +3,7 @@ import { ArrowLeft, Copy, Eye, MessagesSquare, Network } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
+import { SessionCommandsCard } from '@/components/command-costs'
 import { ContextChart } from '@/components/context-chart'
 import { ContextMeter } from '@/components/context-meter'
 import { AgentLinks, Conversation, useConversationItems, type Order } from '@/components/conversation'
@@ -166,6 +167,8 @@ export function SessionPage() {
               </CardContent>
             </Card>
           )}
+
+          {!liveMode && <SessionCommandsCard dir={dir} id={id} working={stateOf(id) === 'working'} />}
 
           {!liveMode && <SessionTools tools={data.tools} skills={data.skills} />}
 
