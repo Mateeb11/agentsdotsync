@@ -12,6 +12,8 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { api, ApiError } from '@/lib/api'
 import { ProfileProvider, useProfile } from '@/lib/profile-context'
 import { SettingsProvider, useSettings } from '@/lib/settings'
+import { AgentPage } from '@/pages/agent'
+import { AgentsPage } from '@/pages/agents'
 import { AppStatePage } from '@/pages/app-state'
 import { ConfigPage } from '@/pages/config'
 import { ExplorerPage } from '@/pages/explorer'
@@ -91,7 +93,9 @@ function Pages() {
       <Route path="/usage" element={<UsagePage />} />
       <Route path="/sessions" element={<SessionsPage />} />
       <Route path="/sessions/:dir/:id" element={<SessionPage />} />
+      <Route path="/sessions/:dir/:id/agents/:agentId" element={<AgentPage />} />
       <Route path="/sync" element={<SyncPage />} />
+      <Route path="/agents" element={<AgentsPage />} />
       <Route path="/skills" element={<SkillsPage />} />
       <Route path="/plans" element={<PlansPage />} />
       <Route path="/config" element={<ConfigPage />} />

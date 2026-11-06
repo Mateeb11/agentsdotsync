@@ -338,6 +338,7 @@ function ProjectCard({ group, stateOf, expanded }: { group: ProjectGroup; stateO
                 <TableHead className="text-right">Prompts</TableHead>
                 <TableHead>Context</TableHead>
                 <TableHead>Model</TableHead>
+                <TableHead className="text-right">Agents</TableHead>
                 {showCost && <TableHead className="text-right">Est. cost</TableHead>}
                 <TableHead className="text-right">Size</TableHead>
                 <TableHead className="pr-4">Sync</TableHead>
@@ -359,6 +360,9 @@ function ProjectCard({ group, stateOf, expanded }: { group: ProjectGroup; stateO
                     <ContextMeter context={s.context} compact />
                   </TableCell>
                   <TableCell className="text-muted-foreground">{modelName(s.model)}</TableCell>
+                  <TableCell className="text-right text-muted-foreground tabular-nums" title={s.agentCount ? `${s.agentCount} sub-agent${s.agentCount === 1 ? '' : 's'}` : undefined}>
+                    {s.agentCount ? s.agentCount : '—'}
+                  </TableCell>
                   {showCost && <TableCell className="text-right text-muted-foreground tabular-nums">{s.tokens.replies ? formatUSD(s.tokens.costUSD) : '—'}</TableCell>}
                   <TableCell className="text-right text-muted-foreground tabular-nums">{formatBytes(s.size)}</TableCell>
                   <TableCell className="pr-4">

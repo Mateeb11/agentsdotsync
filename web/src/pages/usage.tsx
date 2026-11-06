@@ -331,7 +331,7 @@ export function CostNote({ account, checked }: { account: AccountView; checked: 
   )
 }
 
-function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
+export function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
     <Card className="gap-1 py-4">
       <CardContent className="space-y-1">
@@ -345,7 +345,7 @@ function Stat({ label, value, note }: { label: string; value: string; note?: str
 
 // ---------- charts ----------
 
-function ChartCard({ title, description, children, className }: { title: string; description?: ReactNode; children: ReactNode; className?: string }) {
+export function ChartCard({ title, description, children, className }: { title: string; description?: ReactNode; children: ReactNode; className?: string }) {
   return (
     <Card className={className}>
       <CardHeader>
@@ -361,10 +361,10 @@ const localDate = (ms: number) => {
   const d = new Date(ms)
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
-const shortDate = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+export const shortDate = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 
 /** Bars along the bottom: each column is one day (or hour); a tooltip shows the exact numbers. */
-function Columns(props: { items: { key: string; total: number; segments: { color: string; value: number }[]; tooltip: ReactNode }[]; labels: (i: number) => string | null; height?: number }) {
+export function Columns(props: { items: { key: string; total: number; segments: { color: string; value: number }[]; tooltip: ReactNode }[]; labels: (i: number) => string | null; height?: number }) {
   const max = Math.max(1, ...props.items.map((i) => i.total))
   const h = props.height ?? 160
   const empty = props.items.every((i) => i.total === 0)
@@ -399,7 +399,7 @@ function Columns(props: { items: { key: string; total: number; segments: { color
   )
 }
 
-function Legend({ items }: { items: { label: string; color: string }[] }) {
+export function Legend({ items }: { items: { label: string; color: string }[] }) {
   return (
     <div className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
       {items.map((i) => (

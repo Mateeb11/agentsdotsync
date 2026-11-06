@@ -1,4 +1,4 @@
-import { Braces, ClipboardList, FolderTree, Gauge, History, LayoutDashboard, MessagesSquare, RefreshCw, Settings, SlidersHorizontal, Sparkles } from 'lucide-react'
+import { Braces, Network, ClipboardList, FolderTree, Gauge, History, LayoutDashboard, MessagesSquare, RefreshCw, Settings, SlidersHorizontal, Sparkles } from 'lucide-react'
 import { NavLink, useLocation } from 'react-router-dom'
 import { Logo } from '@/components/logo'
 import {
@@ -18,6 +18,7 @@ export const NAV = [
   { to: '/usage', label: 'Usage', icon: Gauge },
   { to: '/sessions', label: 'Sessions', icon: MessagesSquare },
   { to: '/sync', label: 'Sync', icon: RefreshCw },
+  { to: '/agents', label: 'Agents', icon: Network },
   { to: '/skills', label: 'Skills', icon: Sparkles },
   { to: '/plans', label: 'Plans', icon: ClipboardList },
   { to: '/config', label: 'Config', icon: SlidersHorizontal },
