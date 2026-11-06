@@ -13,6 +13,7 @@ export interface AgentModelUsage {
 export interface AgentRun {
   id: string // 'main' for the conversation itself, else the sub-agent id (e.g. "a25b64d460ebf75a2")
   parentId: string | null // null for main; 'main' or another agent id
+  toolUseId?: string | null // the parent's Agent / Task tool call that started it
   depth: number // 0 = main
   type: string | null // agentType from meta ("general-purpose", "Explore", custom…)
   description: string // task title (redacted); main = session title

@@ -397,6 +397,7 @@ async function buildRuns(sessionFile: string, title: string, now: number): Promi
     const run: AgentRun = {
       ...base,
       parentId,
+      toolUseId: link.toolUseId ?? null,
       depth: link.parent ? depth(id, new Set()) : (link.spawnDepth ?? 1),
       type,
       description: redactText(description),
