@@ -5,7 +5,7 @@ import type { AgentRun, AgentStatus } from '@/lib/api'
 import { clockOpts, formatTokens, modelName } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { STATUS_DOT, STATUS_LABEL, STATUS_TEXT, usd } from './colors'
-import { GROUP_H, NODE_H, NODE_W } from './layout'
+import { GROUP_H, NODE_H, NODE_W, SUB_H, SUB_W } from './layout'
 import { mainModel } from './tree'
 
 type Common = {
@@ -88,7 +88,70 @@ function frame(d: Common, selected: boolean | undefined) {
   }
 }
 
-export const AgentNodeCard = memo(function AgentNodeCard({ data: d, selected }: NodeProps<AgentNode>) {
+export const AgentNodeCard = memo(function AgentNodeCard(props: NodeProps<AgentNode>) {
+  return props.data.isRoot ? <MainCard {...props} /> : <SubCard {...props} />
+})
+
+function CollapseButton({ d }: { d: AgentNodeData }) {
+  if (d.childCount === 0) return null
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation()
+        d.onToggle(d.run.id)
+      }}
+      aria-label={d.collapsed ? `Expand ${d.hidden.count} agents below` : `Collapse ${d.hidden.count} agents below`}
+      className={cn(
+        'nodrag absolute -bottom-3 left-1/2 flex h-6 -translate-x-1/2 items-center gap-1 rounded-full border bg-background px-2 text-[11px] font-medium whitespace-nowrap text-muted-foreground shadow-xs transition-colors hover:border-primary/50 hover:text-foreground',
+        d.collapsed && 'border-primary/40 text-primary',
+      )}
+    >
+      {d.collapsed ? (
+        <>
+          <ChevronDown className="size-3" />+{d.hidden.count} agent{d.hidden.count === 1 ? '' : 's'}
+          {d.showCost && ` · ${usd(d.hidden.costUSD)}`}
+        </>
+      ) : (
+        <>
+          <ChevronUp className="size-3" />+{d.childCount}
+        </>
+      )}
+    </button>
+  )
+}
+
+/** Sub-agent: just the model and the tokens it used (the task, status and the rest are in the side panel). */
+function SubCard({ data: d, selected }: NodeProps<AgentNode>) {
+  const r = d.run
+  const f = frame(d, selected)
+  const used = r.totals.input + r.totals.cacheRead + r.totals.cacheWrite + r.totals.output
+  const s = r.status
+  return (
+    <div
+      className={cn(f.className, 'relative flex flex-col justify-center gap-0.5 px-3', s === 'stopped' && 'bg-muted/40')}
+      style={{ ...f.style, width: SUB_W, height: SUB_H }}
+      title={`${r.description || 'Untitled task'} · ${STATUS_LABEL[s]}`}
+    >
+      <Handle type="target" position={Position.Top} className={handle} isConnectable={false} />
+      <div className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium">
+        <span className="size-2.5 shrink-0 rounded-sm" style={{ background: d.color }} />
+        <span className="truncate">{modelName(mainModel(r))}</span>
+        {s !== 'done' && (
+          <span className="relative ml-auto flex size-2 shrink-0" aria-label={STATUS_LABEL[s]}>
+            {s === 'running' && <span className="absolute inset-0 animate-ping rounded-full bg-[var(--status-working)] opacity-60" />}
+            <span className={cn('relative size-2 rounded-full', STATUS_DOT[s])} />
+          </span>
+        )}
+      </div>
+      <div className="text-xs text-muted-foreground tabular-nums">{formatTokens(used)} tokens</div>
+      <CollapseButton d={d} />
+      <Handle type="source" position={Position.Bottom} className={handle} isConnectable={false} />
+    </div>
+  )
+}
+
+function MainCard({ data: d, selected }: NodeProps<AgentNode>) {
   const r = d.run
   const f = frame(d, selected)
   const inTok = r.totals.input + r.totals.cacheRead + r.totals.cacheWrite
@@ -125,35 +188,11 @@ export const AgentNodeCard = memo(function AgentNodeCard({ data: d, selected }: 
         <span className={cn('text-[10px] tabular-nums', near ? 'text-foreground' : 'text-muted-foreground')}>{Math.round(share * 100)}%</span>
         {r.background && <span className="rounded-full border px-1.5 text-[10px] leading-4 text-muted-foreground">background</span>}
       </div>
-      {d.childCount > 0 && (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation()
-            d.onToggle(r.id)
-          }}
-          aria-label={d.collapsed ? `Expand ${d.hidden.count} agents below` : `Collapse ${d.hidden.count} agents below`}
-          className={cn(
-            'nodrag absolute -bottom-3 left-1/2 flex h-6 -translate-x-1/2 items-center gap-1 rounded-full border bg-background px-2 text-[11px] font-medium whitespace-nowrap text-muted-foreground shadow-xs transition-colors hover:border-primary/50 hover:text-foreground',
-            d.collapsed && 'border-primary/40 text-primary',
-          )}
-        >
-          {d.collapsed ? (
-            <>
-              <ChevronDown className="size-3" />+{d.hidden.count} agent{d.hidden.count === 1 ? '' : 's'}
-              {d.showCost && ` · ${usd(d.hidden.costUSD)}`}
-            </>
-          ) : (
-            <>
-              <ChevronUp className="size-3" />+{d.childCount}
-            </>
-          )}
-        </button>
-      )}
+      <CollapseButton d={d} />
       <Handle type="source" position={Position.Bottom} className={handle} isConnectable={false} />
     </div>
   )
-})
+}
 
 export const GroupNodeCard = memo(function GroupNodeCard({ id, data: d, selected }: NodeProps<GroupNode>) {
   const f = frame(d, selected)

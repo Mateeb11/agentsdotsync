@@ -22,7 +22,7 @@ import { useSetting } from '@/lib/settings'
 import { cn } from '@/lib/utils'
 import { STATUS_LABEL, costTint } from './colors'
 import { nodeTypes, type AgentNode, type GroupNode } from './agent-node'
-import { GROUP_H, NODE_H, NODE_W, layoutTree } from './layout'
+import { GROUP_H, NODE_W, layoutTree, sizeOf, type NodeKind } from './layout'
 import { ancestors, costOf, tokensOf, costliestPath, groupKey, mainModel, matchesQuery, representative, visibleNodes, type AgentTree } from './tree'
 
 interface Props {
@@ -104,6 +104,7 @@ function Graph({ data, tree, selected, onSelect, colorOf }: Props) {
   // ----- what's visible -----
   const visible = useMemo(() => visibleNodes(tree, collapsed, openGroups), [tree, collapsed, openGroups])
   const visibleMap = useMemo(() => new Map(visible.map((v) => [v.id, v])), [visible])
+  const kindOf = useCallback((v: (typeof visible)[number]): NodeKind => (v.kind === 'group' ? 'group' : v.id === tree.root ? 'root' : 'agent'), [tree.root])
   const groupOf = useMemo(() => {
     const m = new Map<string, string>()
     for (const [parent, kids] of tree.children) {
@@ -122,7 +123,10 @@ function Graph({ data, tree, selected, onSelect, colorOf }: Props) {
   const positions = useMemo(
     () =>
       layoutTree(
-        visible.map((v) => ({ id: v.id, height: v.kind === 'group' ? GROUP_H : NODE_H })),
+        visible.map((v) => {
+          const { w, h } = sizeOf(kindOf(v))
+          return { id: v.id, width: w, height: h }
+        }),
         visible.filter((v) => v.parent).map((v) => ({ source: v.parent!, target: v.id })),
       ),
     [shape], // eslint-disable-line react-hooks/exhaustive-deps
@@ -229,8 +233,8 @@ function Graph({ data, tree, selected, onSelect, colorOf }: Props) {
         id: v.id,
         type: 'agent',
         position: pos,
-        width: NODE_W,
-        height: NODE_H,
+        width: sizeOf(isRoot ? 'root' : 'agent').w,
+        height: sizeOf(isRoot ? 'root' : 'agent').h,
         selected: v.id === selected,
         data: {
           run: r,
@@ -279,9 +283,10 @@ function Graph({ data, tree, selected, onSelect, colorOf }: Props) {
     (id: string, zoom?: number, besidePanel = false) => {
       const p = positions.get(id)
       if (!p) return false
-      const h = visibleMap.get(id)?.kind === 'group' ? GROUP_H : NODE_H
+      const v = visibleMap.get(id)
+      const { w, h } = sizeOf(v ? kindOf(v) : 'agent')
       const z = zoom ?? Math.max(rf.getZoom(), 0.9)
-      rf.setCenter(p.x + NODE_W / 2 + (besidePanel ? panelOffset() / z : 0), p.y + h / 2, { zoom: z, duration: 350 })
+      rf.setCenter(p.x + w / 2 + (besidePanel ? panelOffset() / z : 0), p.y + h / 2, { zoom: z, duration: 350 })
       return true
     },
     [positions, visibleMap, rf],
@@ -433,7 +438,7 @@ function Graph({ data, tree, selected, onSelect, colorOf }: Props) {
             onSelect(n.id)
             // bring it into view left of the side panel (full-width sheet on phones covers the graph anyway)
             const zoom = Math.max(rf.getZoom(), 0.75)
-            rf.setCenter(n.position.x + NODE_W / 2 + panelOffset() / zoom, n.position.y + NODE_H / 2, { zoom, duration: 350 })
+            rf.setCenter(n.position.x + (n.width ?? NODE_W) / 2 + panelOffset() / zoom, n.position.y + (n.height ?? GROUP_H) / 2, { zoom, duration: 350 })
           }}
           onPaneClick={() => selected && onSelect(null)}
           nodesDraggable={false}
