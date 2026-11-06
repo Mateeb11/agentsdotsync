@@ -53,6 +53,8 @@ export interface SessionSummary {
   mtimeMs: number
   tokens: TokenCounts
   context: ContextInfo | null
+  agentCount?: number // sub-agents this session spawned (all depths)
+  agentsCostUSD?: number | null
 }
 
 export interface ContextInfo {
@@ -614,6 +616,11 @@ export const api = {
   syncSessions: (profile: string) => get<SyncSessions>(`/api/sync/sessions?profile=${q(profile)}`),
   allProfiles: (provider: string) => get<Profile[]>(`/api/${provider}/profiles?all=1`),
   usage: (provider: string, profile: string) => get<UsageView>(`/api/${provider}/${profile}/usage`),
+  sessionAgents: (provider: string, profile: string, dir: string, id: string) =>
+    get<SessionAgents>(`/api/${provider}/${profile}/sessions/${q(dir)}/${q(id)}/agents`),
+  agentConversation: (provider: string, profile: string, dir: string, id: string, agentId: string) =>
+    get<AgentConversation>(`/api/${provider}/${profile}/sessions/${q(dir)}/${q(id)}/agents/${q(agentId)}`),
+  agentsDashboard: (provider: string, profile: string, period: AgentsPeriod) => get<AgentsDashboard>(`/api/${provider}/${profile}/agents?period=${period}`),
   openIn: (provider: string, profile: string, app: string, target: OpenTarget) =>
     post<{ ok: true }>(`/api/${provider}/${profile}/open`, { app, ...target }),
 }
@@ -668,4 +675,101 @@ export const daemonApi = {
   install: () => post<DaemonInfo>('/api/sync/daemon/install', {}),
   uninstall: () => post<DaemonInfo>('/api/sync/daemon/uninstall', {}),
   openLog: (app: string) => post<{ ok: true }>('/api/sync/daemon/open-log', { app }),
+}
+
+// ---------- agent graph (mirrors src/core/agents-types.ts) ----------
+
+export type AgentStatus = 'running' | 'done' | 'failed' | 'stopped'
+
+/** Every cost in the agent routes is null when costs are hidden in settings. */
+export type AgentTokens = Omit<TokenCounts, 'costUSD'> & { costUSD: number | null }
+
+export interface AgentModelUsage {
+  model: string
+  tokens: AgentTokens
+}
+
+export type HintKind = 'expensive-model' | 'large-result' | 'context-limit' | 'duplicate-prompts'
+
+export interface AgentHint {
+  kind: HintKind
+  message: string
+  savingUSD: number | null
+  agentIds: string[]
+}
+
+export interface AgentRun {
+  id: string // 'main' for the conversation itself, else e.g. "a25b64d460ebf75a2" or a slug like "ai-want-you-dabb5ac7ad593875"
+  parentId: string | null
+  depth: number
+  type: string | null
+  description: string
+  background: boolean
+  status: AgentStatus
+  startedAt: number | null
+  endedAt: number | null
+  durationMs: number | null
+  models: AgentModelUsage[] // most used first
+  totals: AgentTokens
+  sentBack: number | null // ≈ tokens returned to the parent
+  context: ContextInfo
+  contextSeries: ContextPoint[]
+  tools: number
+  toolTop: { name: string; count: number }[]
+  children: number
+  promptPreview: string
+  hints: AgentHint[]
+  toolUseId?: string | null // the parent's Agent / Task tool call that started it
+}
+
+export interface SessionAgents {
+  sessionId: string
+  dir: string
+  runs: AgentRun[] // main first, then sub-agents in start order
+  running: number
+  done: number
+  failed: number
+  stopped: number
+  totalCostUSD: number | null
+  subagentsCostUSD: number | null
+  subagentsShare: number // 0..1 of all tokens
+  byModel: AgentModelUsage[]
+  hints: AgentHint[]
+}
+
+export interface AgentConversation {
+  run: AgentRun
+  items: SessionItem[]
+}
+
+export type AgentsPeriod = 'today' | '7d' | '30d' | 'all'
+
+export interface AgentListEntry {
+  sessionId: string
+  dir: string
+  sessionTitle: string
+  agentId: string
+  description: string
+  type: string | null
+  model: string | null
+  costUSD: number | null
+  tokens: number
+  sentBack: number | null
+  startedAt: number | null
+}
+
+export interface AgentsDashboard {
+  period: AgentsPeriod
+  runs: number
+  sessions: number
+  costUSD: number | null
+  avgTokens: number
+  avgCostUSD: number | null
+  avgSentBack: number | null
+  models: { model: string; runs: number; costUSD: number | null; tokens: number }[]
+  types: { type: string; runs: number; avgTokens: number; avgCostUSD: number | null; models: string[] }[]
+  heaviest: AgentListEntry[]
+  sessionsByCost: { sessionId: string; dir: string; title: string; runs: number; subagentsCostUSD: number | null; share: number }[]
+  hints: AgentHint[]
+  daily: { date: string; runs: number; costUSD: number | null }[]
 }

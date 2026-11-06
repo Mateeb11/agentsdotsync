@@ -1,19 +1,19 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDownWideNarrow, ArrowLeft, ArrowUpNarrowWide, Brain, ChevronRight, Copy, Eye, Info, Search, User, Wrench, XCircle } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { ArrowLeft, Copy, Eye, MessagesSquare, Network } from 'lucide-react'
+import { useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { ContextChart } from '@/components/context-chart'
 import { ContextMeter } from '@/components/context-meter'
-import { Markdown } from '@/components/markdown'
+import { AgentLinks, Conversation, useConversationItems, type Order } from '@/components/conversation'
+import { AgentsTab } from '@/components/agent-graph/agents-tab'
+import { useAgentLinks, useSessionAgents } from '@/components/agent-graph/use-agents'
 import { SessionTools } from '@/components/tool-usage'
 import { OpenInMenu } from '@/components/open-in-menu'
 import { LiveBadge, SyncBadge } from '@/components/status-badges'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -25,11 +25,12 @@ import { useLiveStream, useRemoteLive } from '@/lib/remote-live'
 import { cn } from '@/lib/utils'
 import { useSetting } from '@/lib/settings'
 
+const EMPTY: SessionItem[] = []
 const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 
 export function SessionPage() {
   const { dir = '', id = '' } = useParams()
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
   const deviceParam = params.get('device') ?? undefined
   const { provider, profile } = useProfile()
   const { stateOf } = useLive()
@@ -47,23 +48,27 @@ export function SessionPage() {
     enabled: !!profile && dir !== '_',
     refetchInterval: stateOf(id) === 'working' ? 5000 : false,
   })
+  const agents = useSessionAgents(dir, id, !liveMode, stateOf(id) === 'working')
+  const hasAgents = (agents.data?.runs.length ?? 0) > 1
+  const tab = hasAgents && params.get('tab') === 'agents' ? 'agents' : 'conversation'
+  const agentLinks = useAgentLinks(agents.data, dir, id)
 
   // Keep each item's position in the conversation as its key, so reordering doesn't remount items.
-  const items = useMemo(() => {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean)
-    const all = (liveMode ? stream.items : (data?.items ?? [])).map((item, pos) => ({ item, pos }))
-    const matched = words.length
-      ? all.filter(({ item: it }) => {
-          const hay = (it.kind === 'tool' ? `${it.name} ${it.input} ${it.result ?? ''}` : it.kind === 'event' ? `${it.label} ${it.text ?? ''}` : it.text).toLowerCase()
-          return words.every((w) => hay.includes(w))
-        })
-      : all
-    return order === 'newest' ? matched.reverse() : matched
-  }, [data, query, order, liveMode, stream.items])
+  const items = useConversationItems(liveMode ? stream.items : (data?.items ?? EMPTY), query, order)
 
   if (!profile || (isLoading && !liveMode)) return <Skeleton className="mx-auto h-64 max-w-4xl" />
   if (!data && liveMode) return <RemoteOnly stream={stream} order={order} setOrder={setOrder} query={query} setQuery={setQuery} items={items} />
   if (error || !data) return <p className="text-sm text-destructive">{(error as Error | null)?.message ?? 'Session not found'}</p>
+  const setTab = (t: 'conversation' | 'agents') =>
+    setParams(
+      (p) => {
+        const n = new URLSearchParams(p)
+        if (t === 'agents') n.set('tab', 'agents')
+        else for (const k of ['tab', 'agent', 'view']) n.delete(k)
+        return n
+      },
+      { replace: true },
+    )
   const itemCount = liveMode ? stream.items.length : data.items.length
   const thinking = liveMode ? stream.thinkingBlocks : data.thinkingBlocks
 
@@ -87,7 +92,7 @@ export function SessionPage() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-4">
+    <div className={cn('mx-auto space-y-4', tab === 'agents' ? 'max-w-7xl' : 'max-w-4xl')}>
       <Button variant="ghost" size="sm" render={<Link to="/sessions" />}>
         <ArrowLeft className="size-4" /> All sessions
       </Button>
@@ -122,78 +127,52 @@ export function SessionPage() {
         </CardContent>
       </Card>
 
-      {s.context && !liveMode && (
-        <Card>
-          <CardContent className="space-y-3">
-            <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-              <h3 className="font-medium">Context</h3>
-              <ContextMeter context={s.context} className="max-w-sm flex-1" />
-              <span className="text-xs text-muted-foreground">
-                peak {formatTokens(s.context.peak)}
-                {data.compactions.length > 0 &&
-                  ` · compacted ${data.compactions.length}× (${data.compactions.map((c) => `${c.trigger ?? '?'}${c.before ? ` at ${formatTokens(c.before)}` : ''}`).join(', ')})`}
-              </span>
-            </div>
-            <ContextChart points={data.context} compactions={data.compactions} window={s.context.window} />
-            <p className="text-xs text-muted-foreground">
-              What Claude received with each reply: the whole conversation so far, including what was read from cache. Sub-agents have their own
-              context and aren't included. The window comes from the model ({modelName(s.context.model)}); settings can make Claude Code compact earlier.
-            </p>
-          </CardContent>
-        </Card>
-      )}
-
-      {!liveMode && <SessionTools tools={data.tools} skills={data.skills} />}
-
-      <Conversation items={items} total={itemCount} thinking={thinking} query={query} setQuery={setQuery} order={order} setOrder={setOrder} loading={liveMode && stream.loading} />
-    </div>
-  )
-}
-
-type Order = 'newest' | 'oldest'
-
-function Conversation(props: {
-  items: { item: SessionItem; pos: number }[]
-  total: number
-  thinking: number
-  query: string
-  setQuery: (q: string) => void
-  order: Order
-  setOrder: (o: Order) => void
-  loading?: boolean
-}) {
-  const { items, total, thinking, query, setQuery, order, setOrder, loading } = props
-  return (
-    <>
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="relative w-full max-w-sm">
-          <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search in this conversation…" className="pl-8" />
-        </div>
-        <span className="text-sm text-muted-foreground">
-          {query ? `${items.length} matches` : `${total} items`}
-          {thinking > 0 && ` · ${thinking} thinking blocks hidden`}
-        </span>
-        <Tabs value={order} onValueChange={(v) => setOrder(v as Order)} className="ml-auto">
+      {hasAgents && (
+        <Tabs value={tab} onValueChange={(v) => setTab(v as 'conversation' | 'agents')}>
           <TabsList>
-            <TabsTrigger value="newest">
-              <ArrowDownWideNarrow className="size-3.5" /> Newest first
+            <TabsTrigger value="conversation">
+              <MessagesSquare className="size-3.5" /> Conversation
             </TabsTrigger>
-            <TabsTrigger value="oldest">
-              <ArrowUpNarrowWide className="size-3.5" /> Oldest first
+            <TabsTrigger value="agents">
+              <Network className="size-3.5" /> Agents
+              <span className="rounded-full bg-muted px-1.5 text-[11px] text-muted-foreground tabular-nums">{agents.data!.runs.length - 1}</span>
+              {agents.data!.running > 0 && <span className="size-1.5 animate-pulse rounded-full bg-[var(--status-working)]" aria-label="running" />}
             </TabsTrigger>
           </TabsList>
         </Tabs>
-      </div>
+      )}
 
-      <div className="space-y-3">
-        {items.map(({ item, pos }) => (
-          <Item key={pos} item={item} open={!!query} />
-        ))}
-        {loading && !items.length && <Skeleton className="h-24" />}
-        {!loading && !items.length && <p className="py-8 text-center text-sm text-muted-foreground">{query ? 'Nothing matches.' : 'This conversation is empty.'}</p>}
-      </div>
-    </>
+      {tab === 'agents' && agents.data ? (
+        <AgentsTab data={agents.data} dir={dir} sessionId={id} />
+      ) : (
+        <AgentLinks.Provider value={agentLinks}>
+          {s.context && !liveMode && (
+            <Card>
+              <CardContent className="space-y-3">
+                <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                  <h3 className="font-medium">Context</h3>
+                  <ContextMeter context={s.context} className="max-w-sm flex-1" />
+                  <span className="text-xs text-muted-foreground">
+                    peak {formatTokens(s.context.peak)}
+                    {data.compactions.length > 0 &&
+                      ` · compacted ${data.compactions.length}× (${data.compactions.map((c) => `${c.trigger ?? '?'}${c.before ? ` at ${formatTokens(c.before)}` : ''}`).join(', ')})`}
+                  </span>
+                </div>
+                <ContextChart points={data.context} compactions={data.compactions} window={s.context.window} />
+                <p className="text-xs text-muted-foreground">
+                  What Claude received with each reply: the whole conversation so far, including what was read from cache. Sub-agents have their own
+                  context and aren't included. The window comes from the model ({modelName(s.context.model)}); settings can make Claude Code compact earlier.
+                </p>
+              </CardContent>
+            </Card>
+          )}
+
+          {!liveMode && <SessionTools tools={data.tools} skills={data.skills} />}
+
+          <Conversation items={items} total={itemCount} thinking={thinking} query={query} setQuery={setQuery} order={order} setOrder={setOrder} loading={liveMode && stream.loading} />
+        </AgentLinks.Provider>
+      )}
+    </div>
   )
 }
 
@@ -268,69 +247,5 @@ function RemoteOnly(props: {
       </Card>
       <Conversation {...props} total={stream.items.length} thinking={stream.thinkingBlocks} loading={stream.loading} />
     </div>
-  )
-}
-
-function Item({ item, open }: { item: SessionItem; open: boolean }) {
-  switch (item.kind) {
-    case 'prompt':
-      return (
-        <div className="flex justify-end">
-          <div className="max-w-[85%] rounded-2xl rounded-br-md bg-primary/10 px-4 py-2.5">
-            <div className="mb-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-              <User className="size-3" /> You {item.at && `· ${formatDate(item.at)}`}
-            </div>
-            {item.command ? <code className="font-mono text-sm">{item.text}</code> : <p className="text-sm whitespace-pre-wrap break-words">{item.text}</p>}
-          </div>
-        </div>
-      )
-    case 'text':
-      return (
-        <div className="max-w-[92%] rounded-2xl rounded-bl-md border bg-card px-4 py-3">
-          <div className="mb-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-            <Brain className="size-3 text-primary" /> Claude {item.model && `· ${modelName(item.model)}`}
-          </div>
-          <Markdown>{item.text}</Markdown>
-        </div>
-      )
-    case 'tool':
-      return <ToolItem item={item} open={open} />
-    case 'event':
-      return (
-        <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground">
-          <div className="h-px flex-1 bg-border" />
-          <Info className="size-3" />
-          <span>{item.label}</span>
-          {item.text && <span className="max-w-[50%] truncate">· {item.text}</span>}
-          <div className="h-px flex-1 bg-border" />
-        </div>
-      )
-  }
-}
-
-function ToolItem({ item, open }: { item: Extract<SessionItem, { kind: 'tool' }>; open: boolean }) {
-  const [isOpen, setOpen] = useState(open)
-  // JSON inputs start with "{"; show them squashed onto one line instead.
-  const firstLine = item.input.startsWith('{') ? item.input.replace(/\s+/g, ' ').slice(0, 300) : item.input.split('\n')[0]
-  return (
-    <Collapsible open={isOpen || open} onOpenChange={setOpen} className="ml-4">
-      <CollapsibleTrigger className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs hover:bg-accent">
-        <ChevronRight className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', (isOpen || open) && 'rotate-90')} />
-        <Wrench className="size-3.5 shrink-0 text-primary" />
-        <Badge variant="secondary" className="shrink-0 font-mono font-normal">
-          {item.name}
-        </Badge>
-        <span className="truncate font-mono text-muted-foreground">{firstLine}</span>
-        {item.isError && <XCircle className="ml-auto size-3.5 shrink-0 text-destructive" />}
-      </CollapsibleTrigger>
-      <CollapsibleContent className="space-y-2 py-2 pl-8">
-        <pre className="max-h-80 overflow-auto rounded-lg bg-muted/60 p-3 font-mono text-xs whitespace-pre-wrap break-words">{item.input}</pre>
-        {item.result != null && (
-          <pre className={cn('max-h-80 overflow-auto rounded-lg border p-3 font-mono text-xs whitespace-pre-wrap break-words', item.isError && 'border-destructive/40 text-destructive')}>
-            {item.result || '(no output)'}
-          </pre>
-        )}
-      </CollapsibleContent>
-    </Collapsible>
   )
 }

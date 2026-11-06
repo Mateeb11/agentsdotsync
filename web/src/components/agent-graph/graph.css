@@ -1,0 +1,70 @@
+/* React Flow in our theme: every color comes from index.css, so light / dark follow the app. */
+.agent-flow.react-flow {
+  --xy-background-color: transparent;
+  --xy-background-pattern-color: color-mix(in oklch, var(--muted-foreground) 35%, transparent);
+  --xy-edge-stroke: color-mix(in oklch, var(--primary) 30%, var(--muted-foreground) 25%);
+  --xy-edge-stroke-selected: var(--primary);
+  --xy-edge-label-background-color: var(--card);
+  --xy-edge-label-color: var(--muted-foreground);
+  --xy-node-boxshadow-selected: none;
+  --xy-node-border-radius: 0.75rem;
+  --xy-selection-background-color: color-mix(in oklch, var(--primary) 10%, transparent);
+  --xy-selection-border: 1px dotted var(--primary);
+  --xy-minimap-background-color: var(--card);
+  --xy-minimap-mask-background-color: color-mix(in oklch, var(--background) 70%, transparent);
+  --xy-minimap-mask-stroke-color: var(--primary);
+  --xy-minimap-mask-stroke-width: 1;
+  --xy-minimap-node-background-color: color-mix(in oklch, var(--primary) 35%, var(--muted));
+  --xy-controls-button-background-color: var(--card);
+  --xy-controls-button-background-color-hover: var(--accent);
+  --xy-controls-button-color: var(--foreground);
+  --xy-controls-button-color-hover: var(--accent-foreground);
+  --xy-controls-button-border-color: var(--border);
+  --xy-controls-box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+  --xy-attribution-background-color: transparent;
+  font-family: var(--font-sans);
+}
+
+.agent-flow .react-flow__node {
+  cursor: pointer;
+}
+.agent-flow .react-flow__node:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+  border-radius: 0.8rem;
+}
+.agent-flow .react-flow__controls,
+.agent-flow .react-flow__minimap {
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  overflow: hidden;
+}
+.agent-flow .react-flow__controls-button svg {
+  fill: currentColor;
+}
+.agent-flow .react-flow__edge-textbg {
+  rx: 4px;
+}
+.agent-flow .react-flow__edge.on-path .react-flow__edge-path {
+  stroke: var(--status-idle);
+}
+.agent-flow .react-flow__edge.dim {
+  opacity: 0.3;
+}
+
+/* running bars on the timeline */
+@keyframes agent-stripes {
+  to {
+    background-position: 16px 0;
+  }
+}
+.agent-running-bar {
+  background-image: repeating-linear-gradient(-45deg, rgb(255 255 255 / 0.28) 0 4px, transparent 4px 8px);
+  background-size: 16px 16px;
+  animation: agent-stripes 0.8s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-running-bar {
+    animation: none;
+  }
+}
