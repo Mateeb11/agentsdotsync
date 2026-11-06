@@ -12,13 +12,15 @@ import type { Compaction, ContextPoint, ProjectGroup, Profile, SearchHit, Sessio
 import { redactText } from '../../redact.js'
 import { encodeProjectPath, guessProjectPath } from './pathcodec.js'
 import { listSkills } from './skills.js'
+import type { AgentHint } from '../../agents-types.js'
+import { indexSessionAgents, type AgentIndexEntry } from './agents.js'
 
-const CACHE_VERSION = 9
+const CACHE_VERSION = 10 // 10: per-agent summaries (agents, agentHints) for the Agents dashboard
 const SEARCH_PROMPTS = 40 // prompts kept per session for search
 const SEARCH_PROMPT_CHARS = 300
 const TOOL_INPUT_CHARS = 2000
 const TOOL_RESULT_CHARS = 4000
-const SESSION_FILE = /^[0-9a-f-]{36}\.jsonl$/i
+export const SESSION_FILE = /^[0-9a-f-]{36}\.jsonl$/i
 // Plan documents Claude writes into projects: the name ends in "plan" as a word (PLAN.md, PROD_PLAN.md,
 // ai-riyadh-phase-plan.md). explanation.md and MOBILY-PLANS-JOURNEY-API.md do not match.
 export const PLAN_FILE = /(^|\/|[^a-z/])plans?\.md$/i
@@ -26,29 +28,29 @@ const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit'])
 
 // ---------- record helpers ----------
 
-type Rec = Record<string, unknown>
-type Block = { type?: string; text?: string; name?: string; id?: string; input?: unknown; tool_use_id?: string; content?: unknown; is_error?: boolean }
+export type Rec = Record<string, unknown>
+export type Block = { type?: string; text?: string; name?: string; id?: string; input?: unknown; tool_use_id?: string; content?: unknown; is_error?: boolean }
 
-const ts = (r: Rec): number | null => {
+export const ts = (r: Rec): number | null => {
   const t = typeof r.timestamp === 'string' ? Date.parse(r.timestamp) : NaN
   return Number.isFinite(t) ? t : null
 }
 
-const message = (r: Rec) => (r.message && typeof r.message === 'object' ? (r.message as { content?: unknown; model?: string; id?: string }) : null)
+export const message = (r: Rec) => (r.message && typeof r.message === 'object' ? (r.message as { content?: unknown; model?: string; id?: string }) : null)
 
-function blocks(content: unknown): Block[] {
+export function blocks(content: unknown): Block[] {
   if (typeof content === 'string') return [{ type: 'text', text: content }]
   return Array.isArray(content) ? (content as Block[]) : []
 }
 
-function blockText(content: unknown): string {
+export function blockText(content: unknown): string {
   return blocks(content)
     .map((b) => (b.type === 'text' ? b.text ?? '' : b.type === 'image' ? '[image]' : ''))
     .filter(Boolean)
     .join('\n')
 }
 
-const tag = (text: string, name: string) => text.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`))?.[1]?.trim()
+export const tag = (text: string, name: string) => text.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`))?.[1]?.trim()
 
 type UserKind =
   | { kind: 'prompt'; text: string; command?: boolean }
@@ -57,16 +59,19 @@ type UserKind =
   | { kind: 'skip' }
 
 /** Decides what a "user" record really is: something you typed, a slash command, or something Claude Code injected. */
-function classifyUser(r: Rec): UserKind {
+export function classifyUser(r: Rec, sidechain = false): UserKind {
   const msg = message(r)
   if (!msg) return { kind: 'skip' }
   const bs = blocks(msg.content)
   const results = bs.filter((b) => b.type === 'tool_result')
   if (results.length) return { kind: 'tool-results', results }
   if (r.isMeta) return { kind: 'skip' }
-  const text = blockText(msg.content).trim()
+  let text = blockText(msg.content).trim()
+  // A sub-agent's task: forks get boilerplate first; messages its parent sends later come from the "coordinator".
+  if (sidechain) text = text.replace(/^<fork-boilerplate>[\s\S]*?<\/fork-boilerplate>\s*/, '')
   if (!text) return { kind: 'skip' }
   const origin = (r.origin as { kind?: string } | undefined)?.kind
+  if (sidechain && origin === 'coordinator') return { kind: 'prompt', text }
   const cmd = tag(text, 'command-name')
   if (cmd) return { kind: 'prompt', text: [cmd, tag(text, 'command-args')].filter(Boolean).join(' '), command: true }
   if (text.startsWith('<local-command-stdout>')) return { kind: 'event', label: 'Command output', text: tag(text, 'local-command-stdout') }
@@ -77,7 +82,7 @@ function classifyUser(r: Rec): UserKind {
   return { kind: 'prompt', text }
 }
 
-async function* records(file: string): AsyncGenerator<Rec> {
+export async function* records(file: string): AsyncGenerator<Rec> {
   const rl = readline.createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity })
   for await (const line of rl) {
     if (!line) continue
@@ -103,6 +108,8 @@ interface CacheEntry {
   tools: ToolsByDay // tool calls by day and tool, this conversation and its sub-agents
   skills: CountsByDay // skills Claude used (Skill tool) by day and skill name, sub-agents included
   commands: CountsByDay // slash commands you typed, by day and name (some are skills, some built in)
+  agents: AgentIndexEntry[] // compact per-sub-agent summaries for the Agents dashboard
+  agentHints: AgentHint[] // this session's agent hints (per agent and duplicate prompts)
 }
 
 // ---------- token usage ----------
@@ -149,7 +156,7 @@ export function localDay(ms: number): string {
  * Adds one assistant record's token usage. A reply is written as several records that share a message id and
  * repeat the same usage, so each id is counted once.
  */
-function addUsage(r: Rec, usage: UsageByDay, seen: Set<string>) {
+export function addUsage(r: Rec, usage: UsageByDay, seen: Set<string>) {
   if (r.type !== 'assistant') return
   const msg = message(r) as { id?: string; model?: string; usage?: Record<string, unknown> } | null
   const u = msg?.usage
@@ -177,9 +184,12 @@ function addUsage(r: Rec, usage: UsageByDay, seen: Set<string>) {
   t.via[viaOf(r.requestId)]++
 }
 
-/** Context sent with a main-conversation reply (new + cached input), once per message id; null otherwise. */
-function replyContext(r: Rec, seen: Set<string>): { tokens: number; model: string } | null {
-  if (r.type !== 'assistant' || r.isSidechain) return null
+/**
+ * Context sent with a main-conversation reply (new + cached input), once per message id; null otherwise.
+ * With sidechain, a sub-agent's own transcript (every record is a sidechain there).
+ */
+export function replyContext(r: Rec, seen: Set<string>, sidechain = false): { tokens: number; model: string } | null {
+  if (r.type !== 'assistant' || (r.isSidechain && !sidechain)) return null
   const msg = message(r) as { id?: string; model?: string; usage?: Record<string, unknown> } | null
   const u = msg?.usage
   if (!u || !msg?.model || msg.model === '<synthetic>') return null
@@ -191,7 +201,7 @@ function replyContext(r: Rec, seen: Set<string>): { tokens: number; model: strin
   return { tokens: n(u.input_tokens) + n(u.cache_read_input_tokens) + n(u.cache_creation_input_tokens), model: msg.model }
 }
 
-function compactionOf(r: Rec): Compaction | null {
+export function compactionOf(r: Rec): Compaction | null {
   if (r.type !== 'system' || r.subtype !== 'compact_boundary') return null
   const m = (r.compactMetadata ?? {}) as { trigger?: unknown; preTokens?: unknown; postTokens?: unknown }
   return {
@@ -219,7 +229,7 @@ function bump(counts: CountsByDay, day: string, name: string) {
 }
 
 /** Counts tool calls once per call id, and failures by matching each error result back to its call. */
-class ToolTally {
+export class ToolTally {
   byDay: ToolsByDay = {}
   skills: CountsByDay = {}
   private calls = new Map<string, { name: string; day: string }>()
@@ -413,6 +423,9 @@ async function summarize(file: string, projectDir: string, size: number, mtimeMs
   const sub = await subagentFiles(file)
   for (const f of sub.files) await scanSubagent(f, plans, usage, seenReplies, tools)
   summary.tokens = sumUsage(usage)
+  const agents = sub.files.length ? await indexSessionAgents(file, summary.title) : { agents: [], hints: [] }
+  summary.agentCount = agents.agents.length
+  summary.agentsCostUSD = agents.agents.reduce((sum, a) => sum + a.costUSD, 0)
   return {
     size,
     mtimeMs,
@@ -424,6 +437,8 @@ async function summarize(file: string, projectDir: string, size: number, mtimeMs
     tools: tools.byDay,
     skills: tools.skills,
     commands,
+    agents: agents.agents,
+    agentHints: agents.hints,
   }
 }
 
@@ -568,6 +583,18 @@ export async function usageEntries(
   }))
 }
 
+/** The indexed summary of one conversation, or null when it isn't indexed. */
+export async function indexedSession(profile: Profile, projectDir: string, id: string): Promise<SessionSummary | null> {
+  return (await buildIndex(profile))[`${projectDir}/${id}.jsonl`]?.summary ?? null
+}
+
+/** Per-agent summaries of every indexed conversation that used sub-agents. */
+export async function agentEntries(profile: Profile): Promise<{ summary: SessionSummary; agents: AgentIndexEntry[]; hints: AgentHint[] }[]> {
+  return Object.values(await buildIndex(profile))
+    .filter((e) => e.agents?.length)
+    .map((e) => ({ summary: e.summary, agents: e.agents, hints: e.agentHints ?? [] }))
+}
+
 export async function searchSessions(profile: Profile, query: string, limit = 30): Promise<SearchHit[]> {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean)
   if (!words.length) return []
@@ -601,7 +628,7 @@ function toolInput(input: unknown): string {
   return JSON.stringify(input, null, 2) ?? ''
 }
 
-function resultText(content: unknown): string {
+export function resultText(content: unknown): string {
   if (typeof content === 'string') return content
   return blocks(content)
     .map((b) => (b.type === 'text' ? b.text ?? '' : b.type === 'image' ? '[image]' : ''))
@@ -611,7 +638,7 @@ function resultText(content: unknown): string {
 const MAX_CONTEXT_POINTS = 300
 
 /** Keeps every n-th point (and the last) so a long conversation still draws quickly. */
-function thin<T>(points: T[], max: number): T[] {
+export function thin<T>(points: T[], max: number): T[] {
   if (points.length <= max) return points
   const step = points.length / max
   const out = Array.from({ length: max - 1 }, (_, i) => points[Math.floor(i * step)])
@@ -653,6 +680,8 @@ export class SessionItemBuilder {
   startedAt: number | null = null
   lastAt: number | null = null
   private readonly tools = new Map<string, Extract<SessionItem, { kind: 'tool' }>>()
+  /** sidechain: build a sub-agent's own transcript, whose records are all sidechain records. */
+  constructor(private readonly opts: { sidechain?: boolean } = {}) {}
 
   /** Adds JSONL lines; lines that don't parse are skipped. */
   addLines(lines: Iterable<string>) {
@@ -668,7 +697,7 @@ export class SessionItemBuilder {
   }
 
   add(r: Rec) {
-    if (r.isSidechain) return
+    if (r.isSidechain && !this.opts.sidechain) return
     const at = ts(r)
     if (at !== null) {
       this.startedAt ??= at
@@ -689,7 +718,7 @@ export class SessionItemBuilder {
         }
       }
     } else if (r.type === 'user') {
-      const u = classifyUser(r)
+      const u = classifyUser(r, this.opts.sidechain)
       if (u.kind === 'prompt') {
         this.firstPrompt ??= u.text
         this.items.push({ kind: 'prompt', text: redactText(u.text), at, command: u.command })

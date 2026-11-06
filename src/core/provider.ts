@@ -1,6 +1,8 @@
 // A provider knows how one AI coding agent (Claude Code, later Codex, Gemini…) lays out its files.
 // Everything the UI shows goes through this interface, so new agents plug in without UI changes.
 
+import type { AgentConversation, AgentsDashboard, AgentsPeriod, SessionAgents } from './agents-types.js'
+
 export type Category = 'config' | 'sessions' | 'rebuildable' | 'machine' | 'secret' | 'unknown'
 
 export interface Profile {
@@ -28,6 +30,8 @@ export interface SessionSummary {
   mtimeMs: number
   tokens: TokenCounts // this conversation and its sub-agents
   context: ContextInfo | null // size of the main conversation at its last reply (sub-agents have their own)
+  agentCount?: number // sub-agents this session spawned (all depths)
+  agentsCostUSD?: number // their estimated cost
 }
 
 export interface ContextInfo {
@@ -298,6 +302,11 @@ export interface Provider {
   readHistory(profile: Profile, opts: { q?: string; project?: string; offset?: number; limit?: number }): Promise<HistoryPage>
   listMemory(profile: Profile): Promise<MemoryProject[]>
   readUsage(profile: Profile): Promise<UsageView>
+  /** Sub-agent tree of one session (agent graph); null when the session doesn't exist. Optional per provider. */
+  readSessionAgents?(profile: Profile, projectDir: string, id: string): Promise<SessionAgents | null>
+  /** One sub-agent's own conversation; null when the session or agent doesn't exist. */
+  readAgentConversation?(profile: Profile, projectDir: string, id: string, agentId: string): Promise<AgentConversation | null>
+  agentsDashboard?(profile: Profile, period: AgentsPeriod): Promise<AgentsDashboard>
 }
 
 const providers = new Map<string, Provider>()

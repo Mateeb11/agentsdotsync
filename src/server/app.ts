@@ -15,6 +15,7 @@ import { cacheDir } from '../core/index-cache.js'
 import { getProvider, listProviders, registerProvider, type Profile, type Provider } from '../core/provider.js'
 import { claudeProvider } from '../core/providers/claude/index.js'
 import { profileFromDir } from '../core/providers/claude/profiles.js'
+import { AGENT_ID, parsePeriod } from '../core/providers/claude/agents.js'
 import { viewFile } from '../core/viewer.js'
 import { allOpeners, listOpeners, openIn, type Runner } from '../core/open-in.js'
 import { configureSecretFiles } from '../core/providers/claude/classify.js'
@@ -49,6 +50,8 @@ export interface ServerOptions {
 const cookieName = (port: number) => `ads_key_${port}`
 const COOKIE_MAX_AGE = 30 * 24 * 60 * 60 // remembered across browser restarts
 const APP_STATE_REL = '.claude.json'
+// costUSD, totalCostUSD, agentsCostUSD, savingUSD…
+const COST_KEY = /^(costUSD|savingUSD|[a-z]+CostUSD)$/
 
 function sameKey(a: string | undefined, b: string): boolean {
   if (!a) return false
@@ -104,7 +107,18 @@ export function createApp(opts: ServerOptions & { key: string }) {
     if (factor === 1) return data
     const walk = (v: unknown): unknown => {
       if (Array.isArray(v)) return v.map(walk)
-      if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'costUSD' && typeof x === 'number' ? x * factor : walk(x)]))
+      if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, COST_KEY.test(k) && typeof x === 'number' ? x * factor : walk(x)]))
+      return v
+    }
+    return walk(data) as T
+  }
+
+  /** Agent graph and dashboard: costs and savings adjusted, or null when costs are hidden in settings. */
+  function agentCosts<T>(data: T): T {
+    if (settings.cost.show) return adjustCosts(data)
+    const walk = (v: unknown): unknown => {
+      if (Array.isArray(v)) return v.map(walk)
+      if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, COST_KEY.test(k) && typeof x === 'number' ? null : walk(x)]))
       return v
     }
     return walk(data) as T
@@ -167,6 +181,28 @@ export function createApp(opts: ServerOptions & { key: string }) {
     if (!r) return c.json({ error: 'Unknown profile' }, 404)
     const detail = await r.provider.readSession(r.profile, c.req.param('dir'), c.req.param('id'))
     return detail ? c.json(adjustCosts(detail)) : c.json({ error: 'Session not found' }, 404)
+  })
+
+  // Agent graph of one session, one sub-agent's conversation, and the Agents dashboard.
+  app.get('/api/:provider/:profile/sessions/:dir/:id/agents', async (c) => {
+    const r = await resolve(c.req.param('provider'), c.req.param('profile'))
+    if (!r?.provider.readSessionAgents) return c.json({ error: 'Unknown profile' }, 404)
+    const agents = await r.provider.readSessionAgents(r.profile, c.req.param('dir'), c.req.param('id'))
+    return agents ? c.json(agentCosts(agents)) : c.json({ error: 'Session not found' }, 404)
+  })
+
+  app.get('/api/:provider/:profile/sessions/:dir/:id/agents/:agentId', async (c) => {
+    const r = await resolve(c.req.param('provider'), c.req.param('profile'))
+    if (!r?.provider.readAgentConversation) return c.json({ error: 'Unknown profile' }, 404)
+    if (!AGENT_ID.test(c.req.param('agentId'))) return c.json({ error: 'Invalid agent id' }, 400)
+    const conv = await r.provider.readAgentConversation(r.profile, c.req.param('dir'), c.req.param('id'), c.req.param('agentId'))
+    return conv ? c.json(agentCosts(conv)) : c.json({ error: 'Agent not found' }, 404)
+  })
+
+  app.get('/api/:provider/:profile/agents', async (c) => {
+    const r = await resolve(c.req.param('provider'), c.req.param('profile'))
+    if (!r?.provider.agentsDashboard) return c.json({ error: 'Unknown profile' }, 404)
+    return c.json(agentCosts(await r.provider.agentsDashboard(r.profile, parsePeriod(c.req.query('period')))))
   })
 
   app.get('/api/:provider/:profile/search', async (c) => {
