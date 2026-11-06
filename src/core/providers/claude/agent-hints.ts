@@ -93,15 +93,15 @@ interface TaskKey {
 }
 
 /**
- * Near-identical tasks: the prompt starts the same, and either the title is the same with a similar prompt or the
- * prompt is almost word for word the same with a similar title. Template prompts that only differ in what to check
+ * Near-identical tasks: the prompt starts the same, and either the title is (nearly) the same with a similar prompt
+ * or the prompt is almost word for word the same with a similar title. Template prompts that only differ in what to check
  * ("Verify: X", "Verify: Y", another PR) don't count.
  */
 function sameTask(a: TaskKey, b: TaskKey): boolean {
   if (a.head !== b.head) return false
   const p = jaccard(a.pw, b.pw)
-  if (a.d && a.d === b.d) return p >= 0.6
-  return p >= 0.9 && jaccard(a.dw, b.dw) >= 0.5
+  const d = a.d && a.d === b.d ? 1 : jaccard(a.dw, b.dw)
+  return (d >= 0.75 && p >= 0.6) || (d >= 0.5 && p >= 0.9)
 }
 
 /** Groups of DUPLICATE_MIN+ agents given nearly the same task. */

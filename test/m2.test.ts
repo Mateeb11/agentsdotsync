@@ -30,7 +30,7 @@ describe('path codec', () => {
 describe('sessions API', () => {
   it('groups sessions by project with the real path and a summary', async () => {
     const groups = await json('/api/claude/default/sessions')
-    expect(groups.filter((g: { sessions: unknown[] }) => g.sessions.length)).toHaveLength(1)
+    expect(groups.filter((g: { sessions: unknown[] }) => g.sessions.length)).toHaveLength(2) // demo + the agent swarm (agents.test.ts)
     expect(groups[0].path).toBe('/Users/test/Code/demo')
     expect(groups[0].pathGuessed).toBe(false)
     const s = groups[0].sessions[0]
