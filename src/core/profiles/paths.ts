@@ -30,7 +30,9 @@ export interface ProfilesEnv {
 export const realExec: ExecFn = (cmd, args, opts) =>
   new Promise((resolve) => {
     const child = execFile(cmd, args, { encoding: 'utf8', windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
-      const code = err ? (typeof (err as NodeJS.ErrnoException & { code?: unknown }).code === 'number' ? ((err as unknown as { code: number }).code) : 127) : 0
+      // A non-zero exit puts the number in err.code; spawn failures (ENOENT, …) put a string there.
+      const errCode = (err as { code?: unknown } | null)?.code
+      const code = !err ? 0 : typeof errCode === 'number' ? errCode : 127
       resolve({ code, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') })
     })
     if (opts?.input !== undefined) child.stdin?.end(opts.input)

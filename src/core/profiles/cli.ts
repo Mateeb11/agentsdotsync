@@ -76,7 +76,9 @@ export function describeAction(a: Action, home: string): string {
     case 'comment-rc-lines':
       return `comment out ${d(a.file)} line${a.lines.length > 1 ? 's' : ''} ${a.lines.join(', ')} (kept, not deleted)`
     case 'path-entry':
-      return a.how === 'rc-line' ? `add to ${d(a.file!)}: ${a.line}` : a.how === 'user-path' ? `add ${a.dir} to your user PATH` : `${d(a.dir)} is already on PATH`
+      if (a.how === 'rc-line') return `add to ${d(a.file!)}: ${a.line}`
+      if (a.how === 'user-path') return `add ${a.dir} to your user PATH`
+      return `${d(a.dir)} is already on PATH`
     case 'copy-session':
       return `${a.move ? 'move' : 'copy'} ${d(a.from)} → ${d(a.to)}`
   }

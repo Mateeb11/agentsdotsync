@@ -3,7 +3,7 @@
 
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { lstat, readFile, stat } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { isAppShim, openSessionCount } from './detect.js'
 import { isDirItem, linkMethodFor, linkStatus, loadCopies, mergePreview, type LinkStatus, type MergePreview } from './links.js'
 import { defaultRcFile, displayPath, expandConfigDir, isPrimaryConfigDir, onPath, pathFor, primaryDir, shimDir, type ProfilesEnv } from './paths.js'
@@ -276,8 +276,4 @@ export function planChanges(snap: PlanSnapshot, desired: Registry, opts: PlanOpt
 export async function planRegistry(e: ProfilesEnv, desired: Registry, opts: PlanOptions): Promise<ChangeSet> {
   const snap = await gatherSnapshot(e, desired, { rcFiles: (opts.rcComments ?? []).map((r) => r.file) })
   return planChanges(snap, desired, { ...opts, now: opts.now ?? e.now() })
-}
-
-export async function pathExists(p: string): Promise<boolean> {
-  return !!(await lstat(p).catch(() => null))
 }

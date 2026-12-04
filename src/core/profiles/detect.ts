@@ -6,7 +6,7 @@ import { closeSync, existsSync, openSync, readSync, statSync } from 'node:fs'
 import { lstat, readdir, readFile, stat } from 'node:fs/promises'
 import { liveSessions } from '../providers/claude/live.js'
 import { profileFromDir } from '../providers/claude/profiles.js'
-import { expandConfigDir, keychainService, normDir, pathDirs, pathFor, primaryDir, shimDir, type ProfilesEnv } from './paths.js'
+import { expandConfigDir, keychainService, normDir, pathDirs, pathFor, primaryDir, type ProfilesEnv } from './paths.js'
 import { parseRc, type RcDefinition } from './rcparse.js'
 import { ignoredFolders } from './registry.js'
 import type { DetectedSetup, Registry } from './types.js'
@@ -208,4 +208,3 @@ export async function detectSetup(e: ProfilesEnv, opts: DetectOptions = {}): Pro
   }
 }
 
-export { shimDir }

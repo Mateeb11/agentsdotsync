@@ -170,7 +170,9 @@ export async function planAdopt(e: ProfilesEnv, opts: AdoptOptions = {}): Promis
     }
     adopted.push({ candidate: c, comparison: compareAdoption(c, desired, e, detected.rcDefinitions) })
   }
-  const changeSet = await planRegistry(e, desired, { title: adopted.length ? `Adopt ${adopted.map((a) => a.candidate.definition.name).join(', ')}` : 'Adopt (nothing to adopt)', rcComments: comments })
-  if (!adopted.length) changeSet.actions = changeSet.actions.filter((a) => a.kind !== 'write-file' || a.path !== e.registryPath || !!opts.ignore?.length)
+  const title = adopted.length ? `Adopt ${adopted.map((a) => a.candidate.definition.name).join(', ')}` : 'Adopt (nothing to adopt)'
+  const changeSet = await planRegistry(e, desired, { title, rcComments: comments })
+  // With nothing adopted, don't create a registry just to hold the primary (unless folders were marked ignored).
+  if (!adopted.length && !opts.ignore?.length) changeSet.actions = changeSet.actions.filter((a) => a.kind !== 'write-file' || a.path !== e.registryPath)
   return { changeSet, desired, adopted, skipped }
 }

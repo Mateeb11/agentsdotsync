@@ -120,11 +120,10 @@ export async function runLaunch(spec: LaunchSpec, opts: RunLaunchOptions): Promi
   const isWin = opts.env.os === 'win32'
   const cmdLike = isWin && /\.(cmd|bat)$/i.test(spec.claude)
   const ps1 = isWin && /\.ps1$/i.test(spec.claude)
-  const child = ps1
-    ? doSpawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', spec.claude, ...spec.args], { stdio: 'inherit', env })
-    : cmdLike
-      ? doSpawn([quoteCmd(spec.claude), ...spec.args.map(quoteCmd)].join(' '), { stdio: 'inherit', env, shell: true })
-      : doSpawn(spec.claude, spec.args, { stdio: 'inherit', env })
+  let child
+  if (ps1) child = doSpawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', spec.claude, ...spec.args], { stdio: 'inherit', env })
+  else if (cmdLike) child = doSpawn([quoteCmd(spec.claude), ...spec.args.map(quoteCmd)].join(' '), { stdio: 'inherit', env, shell: true }) // .cmd needs a shell
+  else child = doSpawn(spec.claude, spec.args, { stdio: 'inherit', env })
 
   // Ctrl+C reaches claude directly (same process group); we only stay alive so claude decides what it means.
   // Signals sent to us alone (kill, closed terminal) are passed on.
