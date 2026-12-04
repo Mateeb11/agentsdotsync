@@ -21,6 +21,7 @@ import { type SyncMeta, META_FILE, newFolderId, readMeta, writeMeta } from './me
 import { type MigrateEnv, MigrationInProgressError, cloudProfiles, copyPhase, finishMigration, followMigration, readMapping } from './migrate.js'
 import { sessionIdOf } from './paths.js'
 import { scanProfile } from './scan.js'
+import { type ProfilesSyncIO, type ProfilesSyncResult, registryFileIO, syncProfileDefinitions } from '../profiles/sync-profiles.js'
 import { type SettingsIO, type SettingsSyncResult, mergeSettingsValues, readOtherSettings, syncSettings } from './settings-sync.js'
 import { folderStateFile, loadFolderState, loadState, saveFolderState, stateFile } from './state.js'
 import type { StorageAdapter } from './storage.js'
@@ -41,6 +42,8 @@ export interface EngineOptions {
   liveIds?: (profile: Profile) => Promise<Set<string>>
   /** AgentsDotSync settings to sync (default: the settings file); null to leave settings alone. */
   settings?: SettingsIO | null
+  /** Profile definitions to upload / read (default: ~/.claude-profiles.json under `home`); null to leave them alone. */
+  profiles?: ProfilesSyncIO | null
   /** Blobs younger than this are never cleaned up (default 1 hour; tests use 0). */
   cleanupGraceMs?: number
   /** Minimum time between two writes of one open session's tail (default 15 s). */
@@ -130,6 +133,8 @@ export interface SyncPreview {
 export interface SyncApplyResult {
   profiles: ApplyResult[]
   settings: SettingsSyncResult | null
+  /** Profile definitions uploaded / found on other devices (Phase 3); absent when profiles are left alone. */
+  profileDefinitions?: ProfilesSyncResult
 }
 
 export interface DeviceSummary {
@@ -225,6 +230,7 @@ export function createSyncEngine(opts: EngineOptions = {}): SyncEngine {
   const keyStoreOf = (ks?: KeyStore) => ks ?? (defaultKeyStore ??= systemKeyStore())
   const device = async (): Promise<DeviceInfo> => (typeof opts.device === 'function' ? opts.device() : (opts.device ?? deviceInfo()))
   const settingsIO: SettingsIO | null = opts.settings === undefined ? { load: loadSettings, update: (p) => updateSettings(p) } : opts.settings
+  const profilesIO = (): ProfilesSyncIO | null => (opts.profiles === undefined ? registryFileIO(home, cache()) : opts.profiles)
   const previews = new Map<string, { at: number; preview: SyncPreview; plans: ProfilePlan[]; storage: StorageAdapter; key: Key; paused?: boolean }>()
   const cleanups = new Map<string, { at: number; folder: string; candidates: Map<string, { name: string; size: number }[]> }>()
   const throttle = new TailThrottle(now, opts.tailIntervalMs)
@@ -449,7 +455,12 @@ export function createSyncEngine(opts: EngineOptions = {}): SyncEngine {
         const results: ApplyResult[] = []
         for (const plan of p.plans) results.push(await applyProfile(plan, resolutions))
         const settings = settingsIO ? await syncSettings(p.storage, p.key, await device(), settingsIO, now()) : null
-        return { profiles: results, settings }
+        const pio = profilesIO()
+        // profile definitions never block file sync: a failure is reported, not thrown
+        const profiles = pio
+          ? await syncProfileDefinitions(p.storage, p.key, await device(), pio, now()).catch((e: unknown) => ({ uploaded: false, fromOtherDevices: [], devices: 0, errors: [{ name: 'profiles', error: e instanceof Error ? e.message : String(e) }] }))
+          : null
+        return { profiles: results, settings, ...(profiles ? { profileDefinitions: profiles } : {}) }
       } finally {
         await release()
       }
