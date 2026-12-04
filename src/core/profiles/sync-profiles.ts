@@ -16,6 +16,7 @@ import type { DeviceInfo, Key } from '../sync/manifest.js'
 import { SETTINGS_DIR } from '../sync/settings-sync.js'
 import type { StorageAdapter } from '../sync/storage.js'
 import { isPlainObject, isPrimaryProfile } from './settings-multi.js'
+import { envKeyProblem } from './registry.js'
 import type { AccountType, Registry, RegistryProfile, ShareItem } from './types.js'
 
 export const profilesFileName = (deviceId: string) => `${SETTINGS_DIR}/profiles-${deviceId}.json`
@@ -116,17 +117,27 @@ export interface RemoteProfile extends SyncedProfile {
   extraEnv: Record<string, string>
 }
 
+/** Env that changes how programs load code: never taken from another device. */
+const REMOTE_DENIED_ENV = /^(NODE_OPTIONS|NODE_PATH|LD_.*|DYLD_.*|PYTHONPATH|PYTHONSTARTUP|BASH_ENV|ENV|ZDOTDIR|PROMPT_COMMAND)$/i
+
 function parseRemoteProfile(x: unknown): RemoteProfile | null {
   if (!isPlainObject(x)) return null
   if (typeof x.name !== 'string' || !NAME.test(x.name)) return null
   if (typeof x.command !== 'string' || !COMMAND.test(x.command) || /^claude(\.(cmd|ps1|exe))?$/i.test(x.command)) return null
   let configDir: string | null = null
-  if (typeof x.config_dir === 'string' && /^~(\/[^/\0]+)*$/.test(x.config_dir) && !x.config_dir.split('/').some((s) => s === '..' || s === '.')) configDir = x.config_dir
+  // Only ~/<folder>[/…]: never home itself, never inside ~/.claude (except the primary, exactly ~/.claude).
+  if (
+    typeof x.config_dir === 'string' &&
+    /^~(\/[^/\0\r\n]+)+$/.test(x.config_dir) &&
+    !x.config_dir.split('/').some((s) => s === '..' || s === '.') &&
+    (x.config_dir === '~/.claude' || !x.config_dir.startsWith('~/.claude/'))
+  )
+    configDir = x.config_dir
   const env: Record<string, string> = {}
   const extraEnv: Record<string, string> = {}
   if (isPlainObject(x.env))
     for (const [k, v] of Object.entries(x.env)) {
-      if (typeof v !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k)) continue
+      if (typeof v !== 'string' || envKeyProblem(k) || REMOTE_DENIED_ENV.test(k)) continue // never offered, even with a confirm
       if (SYNCED_ENV.has(k)) env[k] = v.slice(0, 500)
       else extraEnv[k] = v.slice(0, 500)
     }
@@ -321,7 +332,7 @@ export function registryFileIO(home = os.homedir(), cacheDir?: string): Profiles
     async load() {
       let text: string
       try {
-        text = await readFile(path.join(home, '.claude-profiles.json'), 'utf8')
+        text = await readFile(process.env.CLAUDE_PROFILES_FILE ?? path.join(home, '.claude-profiles.json'), 'utf8')
       } catch {
         return null
       }

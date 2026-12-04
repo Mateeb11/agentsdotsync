@@ -4,6 +4,7 @@
 
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { realpathSync, statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { cacheDir } from '../index-cache.js'
@@ -86,8 +87,36 @@ export function primaryDir(home: string, o: OS = currentOS()): string {
   return pathFor(o).join(home, '.claude')
 }
 
+/**
+ * Do two paths name the same folder? Same file (dev + inode) when both exist; otherwise the real parent folder +
+ * name, case-insensitive on macOS/Windows. Only for "same folder?" checks, never for the CLAUDE_CONFIG_DIR value.
+ */
+export function sameDir(a: string, b: string, o: OS = currentOS()): boolean {
+  const na = normDir(a, o)
+  const nb = normDir(b, o)
+  if (na === nb) return true
+  const local = o === currentOS()
+  if (local) {
+    const sa = statSync(na, { throwIfNoEntry: false })
+    const sb = statSync(nb, { throwIfNoEntry: false })
+    if (sa && sb) return sa.dev === sb.dev && sa.ino === sb.ino
+  }
+  const pp = pathFor(o)
+  const real = (p: string) => {
+    if (!local) return p
+    try {
+      return pp.join(realpathSync.native(pp.dirname(p)), pp.basename(p))
+    } catch {
+      return p
+    }
+  }
+  const ra = real(na)
+  const rb = real(nb)
+  return ra === rb || (o !== 'linux' && ra.toLowerCase() === rb.toLowerCase())
+}
+
 export function isPrimaryConfigDir(stored: string, home: string, o: OS = currentOS()): boolean {
-  return normDir(expandConfigDir(stored, home, o), o) === normDir(primaryDir(home, o), o)
+  return sameDir(expandConfigDir(stored, home, o), primaryDir(home, o), o)
 }
 
 /** `~/…` for display. */

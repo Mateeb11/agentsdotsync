@@ -11,7 +11,7 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { openIn, type Runner } from '../core/open-in.js'
 import { PRICED_MODELS } from '../core/pricing.js'
-import { redactJson, redactText } from '../core/redact.js'
+import { isSecretKey, MASK, redactJson, redactText } from '../core/redact.js'
 import type { Settings } from '../core/settings.js'
 import { adoptCandidates, compareAdoption, planAdopt, type Comparison } from '../core/profiles/adopt.js'
 import { applyChangeSet, lastChange, PathNotAllowedError, PlanError, rememberPlan, takePlan, undo } from '../core/profiles/apply.js'
@@ -27,7 +27,6 @@ import { PATH_MARKER, REPLACED_PREFIX } from '../core/profiles/rcparse.js'
 import {
   accountOf,
   ignoredFolders,
-  KNOWN_ENV_KEYS,
   modelsOf,
   readRegistry,
   RegistryError,
@@ -36,6 +35,9 @@ import {
   validateCommandName,
   validateProfileName,
   validateRegistry,
+  envKeyProblem,
+  folderProblem,
+  WIZARD_ENV_KEYS,
 } from '../core/profiles/registry.js'
 import { compareSettings, openSessionsByProfile, planSettingsAcrossProfiles, ProfileFeatureError, readProfileSettings, type SettingsChange } from '../core/profiles/settings-multi.js'
 import { pathEntryAction, ShimNameError, shimPaths, shimFiles } from '../core/profiles/shims.js'
@@ -79,8 +81,14 @@ const str = (v: unknown) => (typeof v === 'string' ? v : undefined)
 const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
-const SECRETISH = /(key|token|secret|password|passwd|credential|auth)/i
-const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
+const SECRETISH = /(key|token|secret|password|passwd|credential|auth|headers)/i
+const isSecretEnv = (k: string) => SECRETISH.test(k) || isSecretKey(k)
+
+/** Env for display: secret-looking values masked, every other value text-redacted. */
+export function maskEnv(env: Record<string, string> | undefined): Record<string, string> {
+  return Object.fromEntries(Object.entries(env ?? {}).map(([k, v]) => [k, isSecretEnv(k) ? MASK : redactText(String(v))]))
+}
+const maskProfile = <T extends { env?: Record<string, string> }>(p: T): T => ({ ...p, env: maskEnv(p.env) })
 const ACCOUNT_TYPES: AccountType[] = ['claude-ai', 'api-key', 'vertex', 'bedrock']
 const MODEL_KEYS = { opus: 'ANTHROPIC_DEFAULT_OPUS_MODEL', sonnet: 'ANTHROPIC_DEFAULT_SONNET_MODEL', haiku: 'ANTHROPIC_DEFAULT_HAIKU_MODEL' } as const
 
@@ -227,15 +235,17 @@ export function registerProfilesRoutes(app: Hono, ctx: ProfilesRouteContext) {
     return viewOf(cs)
   }
 
-  async function applyId(planId: string | undefined, kinds: PlanKind[] | null): Promise<{ applied: AppliedChange; finish: Record<string, unknown> | null }> {
+  async function applyId(planId: string | undefined, kinds: PlanKind[]): Promise<{ applied: AppliedChange; finish: Record<string, unknown> | null }> {
     refuseReadOnly()
     if (!planId) throw new HttpError(400, 'planId is required (preview the change first).')
     const m = meta.get(planId)
-    if (m && kinds && !kinds.includes(m.kind)) throw new HttpError(409, 'That preview belongs to another kind of change.', 'plan')
+    if (!m) throw new HttpError(409, 'Unknown or expired preview; preview the change again.', 'plan')
+    if (!kinds.includes(m.kind)) throw new HttpError(409, 'That preview belongs to another kind of change.', 'plan')
     const cs = takePlan(planId, e.now())
-    meta.delete(planId)
     const applied = await applyChangeSet(cs, e)
-    return { applied, finish: m?.finish ?? null }
+    meta.delete(planId)
+    // The applied actions hold file contents and JSON values: send the masked display form only.
+    return { applied: { ...applied, actions: applied.actions.map(viewAction) as unknown as Action[] }, finish: m.finish ?? null }
   }
 
   // ---- registry helpers ----
@@ -260,8 +270,15 @@ export function registerProfilesRoutes(app: Hono, ctx: ProfilesRouteContext) {
     const configDir = current ? current.config_dir : (str(x.config_dir) ?? '').trim()
     const acct = isObj(x.account) ? x.account : {}
     const type = ACCOUNT_TYPES.includes(acct.type as AccountType) ? (acct.type as AccountType) : current ? accountOf(current).type : 'claude-ai'
-    const env: Record<string, string> = Object.fromEntries(Object.entries(current?.env ?? {}).filter(([k]) => !KNOWN_ENV_KEYS.includes(k)))
-    if (isObj(x.env)) for (const [k, v] of Object.entries(x.env)) if (ENV_NAME.test(k) && typeof v === 'string' && !SECRETISH.test(k)) env[k] = v
+    // Keep env the wizard doesn't manage (e.g. ANTHROPIC_MODEL); account and pinned-model keys come from the answers.
+    const env: Record<string, string> = Object.fromEntries(Object.entries(current?.env ?? {}).filter(([k]) => !WIZARD_ENV_KEYS.includes(k)))
+    if (isObj(x.env))
+      for (const [k, v] of Object.entries(x.env)) {
+        if (typeof v !== 'string' || v.includes(MASK) || isSecretEnv(k) || WIZARD_ENV_KEYS.includes(k)) continue // masked / secret values are never written back
+        const bad = envKeyProblem(k)
+        if (bad) throw new HttpError(400, bad)
+        env[k] = v
+      }
     const project = str(acct.project)?.trim()
     const region = str(acct.region)?.trim()
     const awsProfile = str(acct.awsProfile)?.trim()
@@ -292,9 +309,8 @@ export function registerProfilesRoutes(app: Hono, ctx: ProfilesRouteContext) {
     if (!current) {
       if (!p.config_dir) throw new HttpError(400, 'Choose a folder for the profile.')
       if (isPrimaryConfigDir(p.config_dir, e.home, e.os)) throw new HttpError(400, '~/.claude is the primary (plain claude); pick another folder.')
-      const want = normDir(expandConfigDir(p.config_dir, e.home, e.os), e.os)
-      const other = reg.profiles.find((x) => normDir(expandConfigDir(x.config_dir, e.home, e.os), e.os) === want)
-      if (other) throw new HttpError(400, `Profile "${other.name}" already uses this folder.`)
+      const bad = folderProblem(p.config_dir, reg, e.home, e.os)
+      if (bad) throw new HttpError(400, bad)
     }
     const primary = isPrimaryConfigDir(p.config_dir, e.home, e.os)
     if (!primary || p.command) {
@@ -321,7 +337,7 @@ export function registerProfilesRoutes(app: Hono, ctx: ProfilesRouteContext) {
         const primary = isPrimaryConfigDir(p.config_dir, e.home, e.os)
         const f: DetectedFolder | undefined = byDir.get(normDir(dir, e.os))
         profiles.push({
-          profile: p,
+          profile: maskProfile(p),
           primary,
           managed: true,
           account: accountOf(p),
@@ -344,8 +360,10 @@ export function registerProfilesRoutes(app: Hono, ctx: ProfilesRouteContext) {
       const adoptable = adoptCandidates(det, reg, e).map((cand) => ({
         id: `${cand.definition.file}:${cand.definition.line}`,
         ...cand.definition,
+        text: redactText(cand.definition.text),
+        env: maskEnv(cand.definition.env),
         file: d(cand.definition.file),
-        profile: cand.profile,
+        profile: maskProfile(cand.profile),
         configDirValue: d(cand.configDirValue),
         problems: cand.problems,
       }))
@@ -422,8 +440,9 @@ export function registerProfilesRoutes(app: Hono, ctx: ProfilesRouteContext) {
           case 'create':
           case 'edit': {
             const input = isObj(b.profile) ? b.profile : {}
-            const current = intent === 'edit' ? (desired.profiles.find((p) => p.name === str(b.name) || p.name === str(input.name)) ?? null) : null
-            if (intent === 'edit' && !current) throw new HttpError(404, `No profile named "${str(b.name) ?? str(input.name) ?? ''}".`)
+            const current = intent === 'edit' ? (desired.profiles.find((p) => p.name === str(b.name)) ?? null) : null
+            if (intent === 'edit' && !current) throw new HttpError(404, `No profile named "${str(b.name) ?? ''}".`)
+            if (current && str(input.name) && str(input.name) !== current.name) throw new HttpError(400, "A profile can't be renamed here; create a new one instead.")
             if (current && str(input.config_dir) && str(input.config_dir) !== current.config_dir)
               throw new HttpError(400, "A profile's folder can't be changed: its login and history are tied to the exact folder.")
             const p = profileFromInput(input, current)
@@ -481,7 +500,7 @@ export function registerProfilesRoutes(app: Hono, ctx: ProfilesRouteContext) {
 
   app.post('/api/profiles/apply', async (c) => {
     try {
-      const { applied, finish } = await applyId(str((await body(c)).planId), null)
+      const { applied, finish } = await applyId(str((await body(c)).planId), ['registry', 'adopt', 'ignore', 'path'])
       return c.json({ ...applied, finish })
     } catch (err) {
       return fail(c, err)
@@ -505,7 +524,7 @@ export function registerProfilesRoutes(app: Hono, ctx: ProfilesRouteContext) {
       const reg = await needRegistry()
       const spec = await checkLaunch(reg, buildLaunch(reg, c.req.param('name'), [], e.env, e.os, { home: e.home }), e)
       const p = reg.profiles.find((x) => x.name === spec.profile)!
-      const set = Object.fromEntries(Object.entries(spec.set).map(([k, v]) => [k, SECRETISH.test(k) ? '••••••' : v]))
+      const set = maskEnv(spec.set)
       return c.json({ ...spec, set, claude: spec.claude ? d(spec.claude) : null, command: p.command, storedConfigDir: p.config_dir, account: accountOf(p) })
     } catch (err) {
       return fail(c, err)
@@ -549,7 +568,8 @@ export function registerProfilesRoutes(app: Hono, ctx: ProfilesRouteContext) {
       const usedBy = r.registry?.profiles.find((p) => normDir(expandConfigDir(p.config_dir, e.home, e.os), e.os) === normDir(value, e.os))?.name ?? null
       const exists = existsSync(value)
       const absolute = pp.isAbsolute(value)
-      return c.json({ folder, value: d(value), absolute, primary, usedBy, exists, hasLogin: exists ? await loginPresence(value, e) : false, hasSettings: existsSync(pp.join(value, 'settings.json')) })
+      const problem = primary || usedBy ? null : folderProblem(folder, r.registry, e.home, e.os)
+      return c.json({ folder, value: d(value), absolute, primary, usedBy, problem, exists, hasLogin: exists ? await loginPresence(value, e) : false, hasSettings: existsSync(pp.join(value, 'settings.json')) })
     } catch (err) {
       return fail(c, err)
     }
@@ -593,11 +613,17 @@ export function registerProfilesRoutes(app: Hono, ctx: ProfilesRouteContext) {
       const shim = shimFiles(plan.desired, profile, e)[0]
       const acct = accountOf(profile)
       const view = remember(cs, { kind: 'adopt', finish: { profile: profile.name, command: profile.command, account: acct, login: acct.type === 'claude-ai' || acct.type === 'api-key' } })
+      const maskedComparison: Comparison = {
+        ...comparison,
+        differences: comparison.differences.map((x) => (isSecretEnv(x.split(':')[0]!) ? `${x.split(':')[0]}: differs (value hidden)` : redactText(x))),
+        old: { ...comparison.old, env: maskEnv(comparison.old.env) },
+        new: { ...comparison.new, env: maskEnv(comparison.new.env) },
+      }
       return c.json({
-        definition: { ...cand.definition, file: d(cand.definition.file) },
-        profile,
-        comparison,
-        oldCommand: cand.definition.text,
+        definition: { ...cand.definition, file: d(cand.definition.file), text: redactText(cand.definition.text), env: maskEnv(cand.definition.env) },
+        profile: maskProfile(profile),
+        comparison: maskedComparison,
+        oldCommand: redactText(cand.definition.text),
         newCommand: { command: profile.command, runs: `ads ${profile.name}`, file: shim ? d(shim.path) : null, content: shim ? redactText(shim.content) : null },
         keptAsIs: plan.keptAsIs.map((k) => ({ ...k, file: d(k.file) })),
         changeSet: view,
@@ -651,6 +677,7 @@ export function registerProfilesRoutes(app: Hono, ctx: ProfilesRouteContext) {
       const change = isObj(b.change) ? (b.change as unknown as SettingsChange) : null
       if (!change || !['set', 'unset', 'addAllow'].includes(String(change.op))) throw new HttpError(400, "change.op must be 'set', 'unset' or 'addAllow'.")
       const only = strs(b.only)
+      if (Array.isArray(b.only) && !only.length) throw new HttpError(400, 'Choose at least one profile to change.')
       const cs = await planSettingsAcrossProfiles(reg, change, { only: only.length ? only : undefined, home: e.home })
       return c.json(remember(cs, { kind: 'settings' }))
     } catch (err) {

@@ -3,7 +3,7 @@
 
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { isPrimaryConfigDir, type ProfilesEnv } from './paths.js'
+import { expandConfigDir, isPrimaryConfigDir, normDir, pathFor, type ProfilesEnv } from './paths.js'
 import type { AccountType, Registry, RegistryProfile, ShareItem } from './types.js'
 
 export const SHARE_ITEMS: ShareItem[] = ['skills', 'agents', 'commands', 'CLAUDE.md', 'settings.local.json', 'statusline-command.sh']
@@ -21,6 +21,19 @@ export const KNOWN_ENV_KEYS = [
   'ANTHROPIC_DEFAULT_SONNET_MODEL',
   'ANTHROPIC_DEFAULT_HAIKU_MODEL',
   'ANTHROPIC_SMALL_FAST_MODEL',
+]
+
+/** Env keys the profile questions (wizard / `adsync profile edit`) set from their answers; other env is kept on edit. */
+export const WIZARD_ENV_KEYS = [
+  'CLAUDE_CODE_USE_VERTEX',
+  'CLAUDE_CODE_USE_BEDROCK',
+  'ANTHROPIC_VERTEX_PROJECT_ID',
+  'CLOUD_ML_REGION',
+  'AWS_REGION',
+  'AWS_PROFILE',
+  'ANTHROPIC_DEFAULT_OPUS_MODEL',
+  'ANTHROPIC_DEFAULT_SONNET_MODEL',
+  'ANTHROPIC_DEFAULT_HAIKU_MODEL',
 ]
 
 export class RegistryError extends Error {}
@@ -65,9 +78,21 @@ export function validateRegistry(raw: unknown, home: string, o: ProfilesEnv['os'
     }
     const q = p as Record<string, unknown>
     if (typeof q.name !== 'string' || !q.name) errors.push(`profiles[${i}] has no name`)
+    else if (!PROFILE_NAME_RE.test(q.name)) errors.push(`profiles[${i}]: name "${q.name}" may only use lowercase letters, digits and "-"`)
     if (typeof q.config_dir !== 'string' || !q.config_dir) errors.push(`profiles[${i}] has no config_dir`)
+    else {
+      const bad = configDirProblem(q.config_dir, home, o)
+      if (bad) errors.push(`profiles[${i}]: ${bad}`)
+    }
+    if (typeof q.command === 'string' && q.command && (!COMMAND_NAME_RE.test(q.command) || RESERVED_COMMANDS.includes(q.command.replace(WIN_EXT, '').toLowerCase())))
+      errors.push(`profiles[${i}]: command "${q.command}" is not allowed`)
     const env: Record<string, string> = {}
-    if (q.env && typeof q.env === 'object') for (const [k, v] of Object.entries(q.env)) env[k] = String(v)
+    if (q.env && typeof q.env === 'object')
+      for (const [k, v] of Object.entries(q.env)) {
+        const bad = envKeyProblem(k)
+        if (bad) errors.push(`profiles[${i}]: ${bad}`)
+        else env[k] = String(v)
+      }
     profiles.push({
       ...q,
       name: String(q.name ?? ''),
@@ -80,6 +105,8 @@ export function validateRegistry(raw: unknown, home: string, o: ProfilesEnv['os'
   const dup = (xs: string[]) => [...new Set(xs.filter((x, i) => x && xs.indexOf(x) !== i))]
   for (const n of dup(profiles.map((p) => p.name))) errors.push(`duplicate profile name: ${n}`)
   for (const c of dup(profiles.map((p) => p.command))) errors.push(`duplicate command: ${c}`)
+  const dirs = profiles.filter((p) => p.config_dir).map((p) => normDir(expandConfigDir(p.config_dir, home, o), o))
+  for (const d of dup(dirs)) errors.push(`two profiles use the same folder: ${d}`)
   const primaries = profiles.filter((p) => p.config_dir && isPrimaryConfigDir(p.config_dir, home, o)).length
   if (primaries > 1) errors.push(`only one profile can use ~/.claude (found ${primaries})`)
   const shared = Array.isArray(r.shared) ? (r.shared as unknown[]).filter((s): s is ShareItem => SHARE_ITEMS.includes(s as ShareItem)) : undefined
@@ -100,11 +127,58 @@ export async function writeRegistry(reg: Registry, e: Pick<ProfilesEnv, 'registr
 }
 
 export async function atomicWrite(file: string, content: string, mode = 0o644): Promise<void> {
+  // A symlinked file (dotfiles manager): replace the real file next to itself and keep the link.
+  const { lstat, readlink, realpath } = await import('node:fs/promises')
+  let real = await realpath(file).catch(() => null)
+  if (!real && (await lstat(file).catch(() => null))?.isSymbolicLink()) real = path.resolve(path.dirname(file), await readlink(file))
+  file = real ?? file
   await mkdir(path.dirname(file), { recursive: true })
   const tmp = `${file}.ads-${process.pid}-${Date.now()}.tmp`
   await writeFile(tmp, content, { mode })
   await chmod(tmp, mode).catch(() => {})
   await rename(tmp, file)
+}
+
+/** Env keys a profile may never set: they would break the launcher, the shell or rule 1 (config_dir is its own field). */
+export const DENIED_ENV_KEYS = ['CLAUDE_CONFIG_DIR', 'CLAUDECODE', 'PATH', 'HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'SHELL', 'COMSPEC', 'PATHEXT']
+const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
+
+export function envKeyProblem(k: string): string | null {
+  if (!ENV_KEY_RE.test(k)) return `env key "${k}" is not a valid variable name`
+  if (DENIED_ENV_KEYS.includes(k.toUpperCase())) return k.toUpperCase() === 'CLAUDE_CONFIG_DIR' ? 'CLAUDE_CONFIG_DIR is set from config_dir, not env' : `env key "${k}" cannot be set by a profile`
+  return null
+}
+
+/** A config_dir must be absolute or start at home (~, $HOME, ${HOME}; %USERPROFILE% on Windows); no other variables. */
+export function configDirProblem(stored: string, home: string, o: ProfilesEnv['os']): string | null {
+  if (/[\r\n\0]/.test(stored)) return `config_dir has a line break`
+  const expanded = expandConfigDir(stored, home, o)
+  if (/[$%`]/.test(expanded) || expanded.startsWith('~')) return `config_dir "${stored}" uses a variable that can't be expanded (use ~/… or a full path)`
+  if (!pathFor(o).isAbsolute(expanded)) return `config_dir "${stored}" must be a full path or start with ~/`
+  return null
+}
+
+/**
+ * Can a NEW profile use this folder? Must pass configDirProblem, and must not be home itself, a filesystem root,
+ * inside the primary (~/.claude), or inside / around another profile's folder.
+ */
+export function folderProblem(stored: string, reg: Registry | null, home: string, o: ProfilesEnv['os']): string | null {
+  const basic = configDirProblem(stored, home, o)
+  if (basic) return basic
+  const pp = pathFor(o)
+  const want = normDir(expandConfigDir(stored, home, o), o)
+  const inside = (child: string, parent: string) => child === parent || child.startsWith(parent.endsWith(pp.sep) ? parent : parent + pp.sep)
+  if (want === normDir(home, o) || want === normDir(pp.parse(want).root, o)) return 'Pick a folder of its own (not your home folder or a drive root).'
+  const primary = normDir(pp.join(home, '.claude'), o)
+  if (inside(want, primary)) return 'That folder is inside ~/.claude (the primary). Pick a folder of its own.'
+  if (inside(primary, want)) return 'That folder contains ~/.claude (the primary). Pick a folder of its own.'
+  for (const p of reg?.profiles ?? []) {
+    if (!p.config_dir) continue
+    const other = normDir(expandConfigDir(p.config_dir, home, o), o)
+    if (other === want) return `Profile "${p.name}" already uses this folder.`
+    if (inside(want, other) || inside(other, want)) return `That folder overlaps profile "${p.name}" (${p.config_dir}).`
+  }
+  return null
 }
 
 export function primaryProfile(reg: Registry | null, home: string, o: ProfilesEnv['os']): RegistryProfile | null {

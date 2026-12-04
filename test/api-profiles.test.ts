@@ -288,4 +288,50 @@ describe.skipIf(IS_WIN)('profiles API', () => {
     expect([200, 400]).toContain(r.status) // 400 only when Finder isn't an opener on this OS
     expect((await req('/api/profiles/open', 'POST', { app: 'finder', target: 'elsewhere' })).status).toBe(404)
   })
+
+  it('review fixes: secrets never leave the server (manage, check, apply responses)', async () => {
+    // the export test above put an API key into the work profile's env
+    const m = await req('/api/profiles/manage')
+    expect(m.status).toBe(200)
+    expect(m.text).not.toContain('sk-ant-SECRET')
+    const c = await req('/api/profiles/check/work', 'POST', {})
+    expect(c.text).not.toContain('sk-ant-SECRET')
+    const plan = await req('/api/profiles/mcp/plan', 'POST', { requests: [{ server: 'docs', from: 'personal', to: ['work'], includeSecrets: true }] })
+    expect(plan.status).toBe(200)
+    const a = await req('/api/profiles/mcp/apply', 'POST', { planId: plan.json.id })
+    expect(a.status).toBe(200)
+    expect(a.text).not.toContain('SECRET_TOKEN_123')
+    await req('/api/profiles/undo', 'POST', {})
+  })
+
+  it('review fixes: masked values, empty selection, renames and bad folders are refused', async () => {
+    const masked = await req('/api/profiles/settings/plan', 'POST', { change: { op: 'set', value: { env: { DISABLE_TELEMETRY: '••••••' } } }, only: ['work'] })
+    expect(masked.status).toBe(400)
+    expect(masked.json.error).toMatch(/masked/)
+    const none = await req('/api/profiles/settings/plan', 'POST', { change: { op: 'addAllow', rules: ['Bash(ls)'] }, only: [] })
+    expect(none.status).toBe(400)
+    const helper = await req('/api/profiles/settings/plan', 'POST', { change: { op: 'set', value: { apiKeyHelper: '/bin/x' } } })
+    expect(helper.status).toBe(400)
+    const rename = await req('/api/profiles/plan', 'POST', { intent: 'edit', name: 'work', profile: { name: 'personal' } })
+    expect(rename.status).toBe(400)
+    for (const folder of ['~', '~/.claude/projects', 'relative-dir', '~/.claude-work/inner']) {
+      const r = await req('/api/profiles/plan', 'POST', { intent: 'create', profile: { name: 'lab', command: 'claude-lab', config_dir: folder } })
+      expect(r.status, folder).toBe(400)
+    }
+    const v = await req('/api/profiles/validate-folder', 'POST', { folder: '~' })
+    expect(v.json.problem).toBeTruthy()
+    const envKey = await req('/api/profiles/plan', 'POST', { intent: 'create', profile: { name: 'lab', command: 'claude-lab', config_dir: '~/.claude-lab', env: { CLAUDE_CONFIG_DIR: '/tmp/x' } } })
+    expect(envKey.status).toBe(400)
+  })
+
+  it('review fixes: writes from another origin are refused; plans only apply through their own route', async () => {
+    const cross = await req('/api/profiles/undo', 'POST', {}, { ...headers, origin: 'http://localhost:3000' })
+    expect(cross.status).toBe(403)
+    const site = await req('/api/profiles/undo', 'POST', {}, { ...headers, 'sec-fetch-site': 'same-site' })
+    expect(site.status).toBe(403)
+    expect((await req('/api/profiles/manage', 'GET', undefined, { ...headers, origin: 'http://localhost:3000' })).status).toBe(200)
+    const s = await req('/api/profiles/settings/plan', 'POST', { change: { op: 'addAllow', rules: ['Bash(pwd)'] } })
+    const wrong = await req('/api/profiles/apply', 'POST', { planId: s.json.id })
+    expect(wrong.status).toBe(409)
+  })
 })

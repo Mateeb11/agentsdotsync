@@ -16,6 +16,9 @@ import { cn } from '@/lib/utils'
 
 const show = (v: unknown) => (v === undefined ? '—' : typeof v === 'string' ? v : JSON.stringify(v))
 
+/** The server's mask for hidden values (src/core/redact.ts MASK). */
+const MASKED = '••••••'
+
 export function SettingsCompare({ readOnly }: { readOnly: boolean }) {
   const { data, isLoading, error } = useQuery({ queryKey: ['profiles-settings'], queryFn: profilesApi.settings })
   const [onlyDiff, setOnlyDiff] = useState(true)
@@ -37,8 +40,10 @@ export function SettingsCompare({ readOnly }: { readOnly: boolean }) {
   const preview = (change: SettingsChange, title: string) => dialog.start(title, () => profilesApi.settingsPlan(change, chosen.length === names.length ? undefined : chosen))
   const pick = (r: SettingsRow) => {
     setSelected(r)
+    // Hidden (masked) values are never pre-filled: applying them would write the mask into settings.json.
     const first = names.map((n) => r.values[n]).find((v) => v !== undefined)
-    setValue(first === undefined ? '' : JSON.stringify(first))
+    const text = first === undefined ? '' : JSON.stringify(first)
+    setValue(text.includes(MASKED) ? '' : text)
   }
   const setChange = (): SettingsChange | null => {
     if (!selected) return null
@@ -153,10 +158,10 @@ export function SettingsCompare({ readOnly }: { readOnly: boolean }) {
                 <Input id={ids.value} value={value} onChange={(e) => setValue(e.target.value)} className="font-mono" placeholder='"dark", 30, true or JSON' />
                 {selected.account && chosen.length > 1 && <p className="text-xs text-[var(--status-idle)]">Account setting: choose one profile.</p>}
                 <div className="flex flex-wrap gap-2">
-                  <Button size="sm" variant="outline" disabled={!value.trim()} onClick={() => preview(setChange()!, `Set ${selected.key}`)}>
+                  <Button size="sm" variant="outline" disabled={!value.trim() || value.includes(MASKED) || !chosen.length} onClick={() => preview(setChange()!, `Set ${selected.key}`)}>
                     <Eye /> Preview set
                   </Button>
-                  <Button size="sm" variant="outline" onClick={() => preview({ op: 'unset', path: selected.path }, `Remove ${selected.key}`)}>
+                  <Button size="sm" variant="outline" disabled={!chosen.length} onClick={() => preview({ op: 'unset', path: selected.path }, `Remove ${selected.key}`)}>
                     <Trash2 /> Preview unset
                   </Button>
                 </div>
@@ -173,7 +178,7 @@ export function SettingsCompare({ readOnly }: { readOnly: boolean }) {
             <Button
               size="sm"
               variant="outline"
-              disabled={!allow.trim()}
+              disabled={!allow.trim() || !chosen.length}
               onClick={() => preview({ op: 'addAllow', rules: allow.split('\n').map((s) => s.trim()).filter(Boolean) }, 'Add allow rules')}
             >
               <Plus /> Preview

@@ -4,6 +4,7 @@
 
 import { spawn } from 'node:child_process'
 import { statSync } from 'node:fs'
+import path from 'node:path'
 import { displayPath, expandConfigDir } from './paths.js'
 import { shellWords, type Dialect, type RcDefinition, type Word } from './rcparse.js'
 import type { BeforeStartStep, OS, Registry, RegistryProfile } from './types.js'
@@ -19,19 +20,43 @@ function isStep(s: unknown): s is BeforeStartStep {
   return !!s && typeof s === 'object' && typeof (s as BeforeStartStep).run === 'string' && (s as BeforeStartStep).run.trim() !== ''
 }
 
-/** "$HOME/x/sync.sh --flag" → the program (leading $HOME/~ expanded) and its arguments. */
+/** "$HOME/x/sync.sh --flag ~/y" → the program and its arguments (a leading $HOME/~ expanded in each, like a shell). */
 export function splitRun(run: string, home: string, os: OS): { program: string; args: string[] } {
   const words = shellWords(run, os === 'win32' ? 'powershell' : 'sh').map((w) => w.value)
-  return { program: expandConfigDir(words[0] ?? '', home, os), args: words.slice(1) }
+  return { program: expandConfigDir(words[0] ?? '', home, os), args: words.slice(1).map((a) => expandConfigDir(a, home, os)) }
 }
 
+const WIN_RUNNABLE = /\.(exe|com|cmd|bat|ps1)$/i
+
+/** A file that can be started on this OS (on Windows: .exe/.com/.cmd/.bat/.ps1 only). */
 export function isRunnable(file: string, os: OS): boolean {
   try {
     const st = statSync(file)
-    return st.isFile() && (os === 'win32' || (st.mode & 0o111) !== 0)
+    if (!st.isFile()) return false
+    return os === 'win32' ? WIN_RUNNABLE.test(file) : (st.mode & 0o111) !== 0
   } catch {
     return false
   }
+}
+
+/** The file a step's program refers to: itself when it has a path, else the first match on PATH. */
+export function resolveProgram(program: string, os: OS, env: Record<string, string | undefined>): string | null {
+  if (!program) return null
+  if (/[\\/]/.test(program)) return isRunnable(program, os) ? program : null
+  const p = os === 'win32' ? path.win32 : path.posix
+  const dirs = (env.PATH ?? env.Path ?? '').split(os === 'win32' ? ';' : ':').filter(Boolean)
+  const exts = os === 'win32' && !WIN_RUNNABLE.test(program) ? (env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean) : ['']
+  for (const d of dirs) for (const x of exts) if (isRunnable(p.join(d, program + x), os)) return p.join(d, program + x)
+  return null
+}
+
+const quoteCmd = (a: string) => (/^[\w./:=@\\-]+$/.test(a) ? a : `"${a.replace(/"/g, '""')}"`)
+
+/** How to start one program on this OS without a shell re-reading its arguments (except .cmd/.bat, which need cmd). */
+export function stepCommand(file: string, args: string[], os: OS): { cmd: string; args: string[]; shell: boolean } {
+  if (os === 'win32' && /\.ps1$/i.test(file)) return { cmd: 'powershell.exe', args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file, ...args], shell: false }
+  if (os === 'win32' && /\.(cmd|bat)$/i.test(file)) return { cmd: [file, ...args].map(quoteCmd).join(' '), args: [], shell: true }
+  return { cmd: file, args, shell: false }
 }
 
 export interface StepsResult {
@@ -57,13 +82,14 @@ export async function runBeforeStart(
       continue
     }
     const { program, args } = splitRun(s.run, opts.home, opts.os)
-    if (!isRunnable(program, opts.os)) {
+    const file = resolveProgram(program, opts.os, opts.env)
+    if (!file) {
       out.skipped.push({ run: s.run, why: `${program} is not an executable file` })
       continue
     }
-    const shell = opts.os === 'win32' && /\.(cmd|bat)$/i.test(program)
+    const c = stepCommand(file, args, opts.os)
     const code = await new Promise<number | null>((resolve) => {
-      const child = (opts.spawnImpl ?? spawn)(program, args, { stdio: 'inherit', env: opts.env, shell })
+      const child = (opts.spawnImpl ?? spawn)(c.cmd, c.args, { stdio: 'inherit', env: opts.env, shell: c.shell })
       child.on('error', () => resolve(127))
       child.on('exit', (c) => resolve(c))
     })

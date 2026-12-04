@@ -277,11 +277,19 @@ function OtherDevices({ items }: { items: FromOtherDevice[] }) {
   const navigate = useNavigate()
   const [busy, setBusy] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  // Env outside the known provider/model keys is only used here when ticked (rule 9).
+  const [confirmed, setConfirmed] = useState<Record<string, string[]>>({})
+  const keyOf = (x: FromOtherDevice) => x.deviceId + x.profile.name
+  const toggleEnv = (x: FromOtherDevice, k: string) =>
+    setConfirmed((c) => {
+      const cur = c[keyOf(x)] ?? []
+      return { ...c, [keyOf(x)]: cur.includes(k) ? cur.filter((y) => y !== k) : [...cur, k] }
+    })
   const create = async (x: FromOtherDevice) => {
     setBusy(x.device + x.profile.name)
     setErr(null)
     try {
-      const r = await profilesApi.fromDevicePlan({ device: x.deviceId, name: x.profile.name })
+      const r = await profilesApi.fromDevicePlan({ device: x.deviceId, name: x.profile.name, confirmEnv: confirmed[keyOf(x)] ?? [] })
       navigate('/profiles/new', { state: { entry: r.entry, from: x.device } satisfies WizardPrefill })
     } catch (e) {
       setErr((e as Error).message)
@@ -302,10 +310,16 @@ function OtherDevices({ items }: { items: FromOtherDevice[] }) {
             <code className="font-mono text-xs text-muted-foreground">{x.profile.command}</code>
             <span className="text-xs text-muted-foreground">on {x.device}</span>
             {x.existsHere && (x.differences.length ? <Badge variant="outline">differs: {x.differences.join(', ')}</Badge> : <Badge variant="secondary">same here</Badge>)}
-            {x.needsConfirmation.length > 0 && (
-              <Badge variant="outline" className="border-[var(--status-idle)] text-[var(--status-idle)]" title="Env outside the known provider/model keys; asked before it's used here">
-                needs confirmation: {x.needsConfirmation.join(', ')}
-              </Badge>
+            {x.needsConfirmation.length > 0 && !x.existsHere && (
+              <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                <span className="text-[var(--status-idle)]">Not used unless ticked:</span>
+                {x.needsConfirmation.map((k) => (
+                  <label key={k} className="inline-flex items-center gap-1.5">
+                    <input type="checkbox" className="size-3.5 accent-primary" checked={(confirmed[keyOf(x)] ?? []).includes(k)} onChange={() => toggleEnv(x, k)} />
+                    <code className="font-mono">{k}</code>
+                  </label>
+                ))}
+              </span>
             )}
             {!x.existsHere && (
               <Button size="xs" variant="outline" className="ml-auto" disabled={busy !== null} onClick={() => create(x)}>

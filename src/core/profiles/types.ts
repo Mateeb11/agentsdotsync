@@ -73,7 +73,7 @@ export type Action =
   | { kind: 'link'; path: string; target: string; method: 'symlink' | 'junction' | 'copy-in-step' }
   | { kind: 'unlink-to-copy'; path: string; from: string } // stop sharing: keep a separate copy
   | { kind: 'merge-into-shared'; item: ShareItem; from: string; into: string; entries: string[] } // items only in the profile
-  | { kind: 'write-file'; path: string; content: string; mode?: number; reason: string } // shims, seeded settings.json, registry
+  | { kind: 'write-file'; path: string; content: string; mode?: number; reason: string; beforeHash?: string | null } // shims, seeded settings.json, registry; beforeHash: sha256 at preview (null = absent), apply refuses if it changed
   | { kind: 'edit-json'; path: string; pointer: string; before: unknown; after: unknown; reason: string } // settings.json / .claude.json MCP part
   | { kind: 'comment-rc-lines'; file: string; lines: number[]; text: string[]; note?: string } // adopt: old alias lines commented out; note e.g. "replaced by ~/.local/bin/claude-work"
   | { kind: 'path-entry'; os: OS; dir: string; how: 'rc-line' | 'user-path' | 'already'; file?: string; line?: string } // rc-line: file + exact line appended
@@ -110,6 +110,8 @@ export interface LaunchSpec {
   loginFound: boolean | null
   problems: string[]
   beforeStart?: BeforeStartStep[] // pre-launch steps, in order
+  notes?: string[] // informational (--check), not problems
+  unexpandable?: boolean // config_dir has a variable the launcher can't expand → refuse to start
 }
 
 export interface ProfileView {

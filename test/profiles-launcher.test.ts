@@ -121,7 +121,7 @@ describe('shims', () => {
     const reg: Registry = { ...REG, before_start: [{ run: '$HOME/.claude/sync-mcp-servers.sh', skipInsideSession: true, continueOnError: true }] }
     const [sh] = shimFiles(reg, reg.profiles[1], e('darwin'))
     expect(sh.content).toContain(
-      `if [ -z "\${CLAUDECODE:-}" ] && [ -x "$HOME/.claude/sync-mcp-servers.sh" ]; then "$HOME/.claude/sync-mcp-servers.sh" || echo "claude-work: pre-launch step failed, continuing" >&2; fi\nexec claude`,
+      `if [ -z "\${CLAUDECODE:-}" ] && [ -x "$HOME/.claude/sync-mcp-servers.sh" ]; then "$HOME/.claude/sync-mcp-servers.sh" || echo 'claude-work: pre-launch step failed, continuing' >&2; fi\nexec claude`,
     )
     const [cmd] = shimFiles(reg, reg.profiles[1], e('win32'))
     expect(cmd.content).toContain('if not defined CLAUDECODE if exist "%USERPROFILE%/.claude/sync-mcp-servers.sh" call "%USERPROFILE%/.claude/sync-mcp-servers.sh" || echo claude-work: pre-launch step failed, continuing 1>&2')

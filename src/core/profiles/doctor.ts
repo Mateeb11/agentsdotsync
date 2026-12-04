@@ -4,7 +4,8 @@ import { existsSync } from 'node:fs'
 import { lstat, readFile } from 'node:fs/promises'
 import { detectSetup, isAppShim, loginPresence, whichAll } from './detect.js'
 import { linkStatus, loadCopies, type LinkStatus } from './links.js'
-import { displayPath, expandConfigDir, isPrimaryConfigDir, onPath, pathFor, primaryDir, shimDir, type ProfilesEnv } from './paths.js'
+import { defaultRcFile, displayPath, expandConfigDir, isPrimaryConfigDir, pathFor, primaryDir, shimDir, type ProfilesEnv } from './paths.js'
+import { ACCOUNT_ENV_KEYS, pathIsSetUp } from './plan.js'
 import type { RcDefinition } from './rcparse.js'
 import { accountOf, allEnvKeys, readRegistry } from './registry.js'
 import { shimPaths } from './shims.js'
@@ -19,7 +20,7 @@ export interface DoctorFacts {
   shimDir: string
   shimDirOnPath: boolean
   /** profile name → facts about its folder */
-  profiles: Record<string, { dirExists: boolean; settingsIsLink: boolean; settingsEnv: Record<string, unknown> | null; login: boolean | null; shims: { path: string; exists: boolean; managed: boolean }[]; links: { item: string; status: LinkStatus }[] }>
+  profiles: Record<string, { dirExists: boolean; settingsIsLink: boolean; settingsEnv: Record<string, unknown> | null; apiKeyHelper?: boolean; login: boolean | null; shims: { path: string; exists: boolean; managed: boolean }[]; links: { item: string; status: LinkStatus }[] }>
   /** Every `claude` on PATH, in order, with whether the app made it. */
   claudeOnPath: { path: string; appMade: boolean }[]
   /** For each registry command: every file with that name on PATH, in order. */
@@ -51,11 +52,15 @@ export function diagnose(f: DoctorFacts): HealthItem[] {
     if (!pf.dirExists) out.push(item('warn', p.name, 'folder-missing', `${p.config_dir} does not exist`, p.command ? `Run ${p.command} once` : undefined))
     if (pf.settingsIsLink) out.push(item('error', p.name, 'shared-settings', 'settings.json is a link; each profile needs its own (it holds the account env)', 'Replace the link with a copy'))
     if (pf.settingsEnv) {
-      const foreign = keys.filter((k) => !(k in p.env) && k in pf.settingsEnv!)
+      // Only keys that pick the account; a model pin in settings.json is a preference, not the wrong account.
+      const foreign = keys.filter((k) => ACCOUNT_ENV_KEYS.includes(k) && !(k in p.env) && k in pf.settingsEnv!)
       if (foreign.length) out.push(item(primary ? 'error' : 'warn', p.name, 'env-in-primary', `settings.json has another profile's account env: ${foreign.join(', ')} — this profile may run on the wrong account`, `Remove ${foreign.join(', ')} from ${p.name}'s settings.json`))
     }
-    const t = accountOf(p).type
-    if (pf.login === false && pf.dirExists && (t === 'claude-ai' || t === 'api-key')) out.push(item('warn', p.name, 'login-missing', 'no login found for this folder', `Run ${p.command || 'claude'} and /login`))
+    // The account as Claude Code sees it: the profile's env over its settings.json env; an API key needs no login.
+    const env = { ...Object.fromEntries(Object.entries(pf.settingsEnv ?? {}).map(([k, v]) => [k, String(v)])), ...p.env }
+    const t = accountOf({ ...p, env }).type
+    const apiKey = !!(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN || pf.apiKeyHelper)
+    if (pf.login === false && pf.dirExists && t === 'claude-ai' && !apiKey) out.push(item('warn', p.name, 'login-missing', 'no login found for this folder', `Run ${p.command || 'claude'} and /login`))
     if ((cmdCount.get(p.command) ?? 0) > 1) out.push(item('error', p.name, 'duplicate-command', `"${p.command}" is used by more than one profile`))
 
     if (p.command && reg.launcher !== 'rc') {
@@ -96,9 +101,11 @@ export async function gatherDoctorFacts(e: ProfilesEnv, detected?: DetectedSetup
     const settings = pp.join(dir, 'settings.json')
     const st = await lstat(settings).catch(() => null)
     let env: Record<string, unknown> | null = null
+    let apiKeyHelper = false
     try {
-      const s = JSON.parse(await readFile(settings, 'utf8')) as { env?: Record<string, unknown> }
+      const s = JSON.parse(await readFile(settings, 'utf8')) as { env?: Record<string, unknown>; apiKeyHelper?: unknown }
       env = s.env && typeof s.env === 'object' ? s.env : {}
+      apiKeyHelper = typeof s.apiKeyHelper === 'string' && !!s.apiKeyHelper
     } catch {
       // missing or unreadable
     }
@@ -110,6 +117,7 @@ export async function gatherDoctorFacts(e: ProfilesEnv, detected?: DetectedSetup
       dirExists: existsSync(dir),
       settingsIsLink: !!st?.isSymbolicLink(),
       settingsEnv: env,
+      apiKeyHelper,
       // The login is keyed by the exact CLAUDE_CONFIG_DIR value (null for the primary).
       login: await loginPresence(isPrimaryConfigDir(p.config_dir, e.home, e.os) ? null : dir, e),
       shims: p.command && !/^claude(\.|$)/i.test(p.command) ? shimPaths(p.command, e).map((s) => ({ path: s, exists: existsSync(s), managed: existsSync(s) && isAppShim(s) })) : [],
@@ -125,7 +133,8 @@ export async function gatherDoctorFacts(e: ProfilesEnv, detected?: DetectedSetup
     home: e.home,
     os: e.os,
     shimDir: shimDir(e),
-    shimDirOnPath: onPath(shimDir(e), e),
+    // Same rule as the planner: on PATH now, or the app's PATH line / user-PATH entry is in place (new shells).
+    shimDirOnPath: await pathIsSetUp(e, typeof r.registry?.rc_file === 'string' && r.registry.rc_file ? expandConfigDir(r.registry.rc_file, e.home, e.os) : defaultRcFile(e)),
     profiles,
     claudeOnPath: whichAll('claude', e).map((x) => ({ path: x, appMade: isAppShim(x) })),
     commandOnPath,

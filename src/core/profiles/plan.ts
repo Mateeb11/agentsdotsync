@@ -1,7 +1,7 @@
 // Planner: (current registry + what's on disk) + desired registry → ChangeSet. `planChanges` is pure: everything it
 // needs from the disk is gathered first by `gatherSnapshot`. Applying a plan and planning again yields no actions.
 
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { isAppShim, openSessionCount } from './detect.js'
@@ -13,6 +13,37 @@ import { pathEntryAction, readUserPath, shimFiles, shimPaths } from './shims.js'
 import type { Action, ChangeSet, OS, Registry, ShareItem } from './types.js'
 
 export const PLAN_TTL_MS = 15 * 60 * 1000
+
+/** Env keys that pick the account/provider (or carry its credentials): never copied into another profile. */
+export const ACCOUNT_ENV_KEYS = [
+  'CLAUDE_CODE_USE_VERTEX',
+  'CLAUDE_CODE_USE_BEDROCK',
+  'ANTHROPIC_VERTEX_PROJECT_ID',
+  'CLOUD_ML_REGION',
+  'AWS_REGION',
+  'AWS_PROFILE',
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+  'ANTHROPIC_BASE_URL',
+]
+/** Top-level settings.json keys that fetch credentials for the account. */
+const ACCOUNT_SETTINGS_KEYS = ['apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport']
+
+const sha = (s: string) => createHash('sha256').update(s).digest('hex')
+
+/** The shim folder is on PATH, or the app's PATH line (rc file) / user-PATH entry (Windows) is already in place. */
+export async function pathIsSetUp(e: ProfilesEnv, rcFile: string | null, rcText?: string | null): Promise<boolean> {
+  if (onPath(shimDir(e), e)) return true
+  if (e.os !== 'win32') {
+    if (!rcFile) return false
+    const text = rcText !== undefined ? rcText : await readFile(rcFile, 'utf8').catch(() => null)
+    return (text ?? '').split(/\r?\n/).some((l) => l.includes(PATH_MARKER) && !l.trim().startsWith('#'))
+  }
+  const dir = shimDir(e).toLowerCase()
+  return readUserPath(e)
+    .then((v) => v.split(';').some((x) => x.replace(/[\\/]+$/, '').toLowerCase() === dir))
+    .catch(() => false)
+}
 
 export interface ShimFact {
   exists: boolean
@@ -113,16 +144,9 @@ export async function gatherSnapshot(e: ProfilesEnv, desired: Registry, extra: {
       })
     }
   }
-  let pathDone = onPath(shimDir(e), e)
   const rcText: Record<string, string | null> = {}
   for (const f of new Set([...(extra.rcFiles ?? []), ...(rcFile ? [rcFile] : [])])) rcText[f] = await readFile(f, 'utf8').catch(() => null)
-  if (!pathDone && e.os !== 'win32' && rcFile) pathDone = (rcText[rcFile] ?? '').split(/\r?\n/).some((l) => l.includes(PATH_MARKER) && !l.trim().startsWith('#'))
-  if (!pathDone && e.os === 'win32') {
-    const dir = shimDir(e).toLowerCase()
-    pathDone = await readUserPath(e)
-      .then((v) => v.split(';').some((x) => x.replace(/[\\/]+$/, '').toLowerCase() === dir))
-      .catch(() => false)
-  }
+  const pathDone = await pathIsSetUp(e, rcFile, rcFile ? rcText[rcFile] : null)
   return {
     home: e.home,
     os: e.os,
@@ -150,9 +174,10 @@ export function seedSettings(primarySettings: string | null, desired: Registry, 
   } catch {
     // unreadable primary settings: start empty
   }
-  const keys = new Set(allEnvKeys(desired))
+  const keys = new Set([...allEnvKeys(desired), ...ACCOUNT_ENV_KEYS])
   const env = base.env && typeof base.env === 'object' ? Object.fromEntries(Object.entries(base.env as Record<string, unknown>).filter(([k]) => !keys.has(k))) : undefined
   const out: Record<string, unknown> = { ...base }
+  for (const k of ACCOUNT_SETTINGS_KEYS) delete out[k]
   if (env && Object.keys(env).length) out.env = env
   else delete out.env
   if (skip) out.skipDangerousModePermissionPrompt = true
@@ -181,7 +206,7 @@ export function planChanges(snap: PlanSnapshot, desired: Registry, opts: PlanOpt
       touched.add(p.name)
     }
     if (!f?.hasSettings) {
-      actions.push({ kind: 'write-file', path: pp.join(dir, 'settings.json'), content: seedSettings(snap.primarySettings, want, p.skip_permissions), mode: 0o600, reason: `own settings.json for ${p.name} (never shared)` })
+      actions.push({ kind: 'write-file', path: pp.join(dir, 'settings.json'), content: seedSettings(snap.primarySettings, want, p.skip_permissions), mode: 0o600, reason: `own settings.json for ${p.name} (never shared)`, beforeHash: null })
       touched.add(p.name)
     }
   }
@@ -237,7 +262,8 @@ export function planChanges(snap: PlanSnapshot, desired: Registry, opts: PlanOpt
         blockedBy.push({ profile: p.name, reason: `${displayPath(f.path, snap.home)} exists and was not made by AgentsDotSync; it is never overwritten` })
         continue
       }
-      if (!fact?.exists || fact.content !== f.content) actions.push({ kind: 'write-file', path: f.path, content: f.content, mode: f.mode, reason: `command ${p.command} → ads ${p.name}` })
+      if (!fact?.exists || fact.content !== f.content)
+        actions.push({ kind: 'write-file', path: f.path, content: f.content, mode: f.mode, reason: `command ${p.command} → ads ${p.name}`, ...(fact?.exists && fact.content === null ? {} : { beforeHash: fact?.content != null ? sha(fact.content) : null }) })
     }
   }
   for (const [file, fact] of Object.entries(snap.shims)) {
@@ -263,7 +289,7 @@ export function planChanges(snap: PlanSnapshot, desired: Registry, opts: PlanOpt
   // 6. the registry itself (only when something in it changes)
   const before = canon(snap.current)
   const after = serializeRegistry(want)
-  if (before !== after) actions.unshift({ kind: 'write-file', path: snap.registryPath, content: after, mode: 0o600, reason: 'profiles registry' })
+  if (before !== after) actions.unshift({ kind: 'write-file', path: snap.registryPath, content: after, mode: 0o600, reason: 'profiles registry', beforeHash: snap.registryText == null ? null : sha(snap.registryText) })
 
   for (const name of touched) {
     const n = snap.openSessions[name] ?? 0

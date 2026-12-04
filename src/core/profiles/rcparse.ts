@@ -11,6 +11,8 @@ export const SKILL_BEGIN = '# >>> claude-profiles >>>'
 export const SKILL_END = '# <<< claude-profiles <<<'
 export const PATH_MARKER = '# added by agentsdotsync'
 export const REPLACED_PREFIX = '# agentsdotsync: replaced by '
+/** Problem of an alias/function that sets CLAUDE_CONFIG_DIR but never runs claude (a helper, not a launcher). */
+export const NOT_A_LAUNCHER = 'does not start claude (it only sets variables); not a launcher'
 
 export interface Word {
   value: string // quotes removed; $HOME / ${HOME} / ~ kept as written
@@ -41,7 +43,7 @@ export function shellWords(src: string, dialect: Dialect = 'sh'): Word[] {
       if (c === "'") {
         const end = src.indexOf("'", i + 1)
         const body = end < 0 ? src.slice(i + 1) : src.slice(i + 1, end)
-        if (first && body.startsWith('~')) dynamic.push('quoted ~ is not expanded by the shell')
+        if ((first || ASSIGN_HEAD.test(value)) && body.startsWith('~')) dynamic.push('quoted ~ is not expanded by the shell')
         value += dialect === 'fish' ? body.replace(/\\(['\\])/g, '$1') : body
         i = end < 0 ? n : end + 1
       } else if (c === '"') {
@@ -61,7 +63,7 @@ export function shellWords(src: string, dialect: Dialect = 'sh'): Word[] {
           if (src[i] === '$' || src[i] === '`') noteDollar(src, i, dynamic, dialect)
           body += src[i++]
         }
-        if (first && body.startsWith('~')) dynamic.push('quoted ~ is not expanded by the shell')
+        if ((first || ASSIGN_HEAD.test(value)) && body.startsWith('~')) dynamic.push('quoted ~ is not expanded by the shell')
         value += body
         i++
       } else if (c === '\\' && dialect !== 'powershell') {
@@ -93,6 +95,7 @@ function noteDollar(src: string, i: number, out: string[], dialect: Dialect) {
 }
 
 const ASSIGN = /^([A-Za-z_][A-Za-z0-9_]*)=([\s\S]*)$/
+const ASSIGN_HEAD = /^[A-Za-z_][A-Za-z0-9_]*=$/ // NAME= right before a quote: NAME="~/x" keeps the ~ literal
 const PASSTHRU = new Set(['"$@"', '$@', '$*', '"$*"', '$argv', '@args', '$args'])
 
 export interface Invocation {
@@ -142,11 +145,14 @@ function parseBody(lines: string[], dialect: Dialect): Body {
   const problems: string[] = []
   let flags: string[] = []
   let invokesClaude = false
+  const bare = new Set<string>() // NAME=value statements without export: claude does not get them
   for (const raw of lines) {
     const line = raw.trim().replace(/^[({]\s*/, '').replace(/\s*[)}]$/, '')
     if (!line || line.startsWith('#')) continue
     const statements = splitStatements(shellWords(line, dialect))
-    for (const words of statements) {
+    for (let words of statements) {
+      // `then claude`, `do …`, `else …`, `{ …`, a case pattern `yolo) …`: the command comes after
+      while (words.length > 1 && (STMT_HEADS.has(words[0].value) || /^[^=]*\)$/.test(words[0].value))) words = words.slice(1)
       if (!words.length) continue
       const head = words[0].value
       const ps = dialect === 'powershell' ? head.match(/^\$env:([A-Za-z_]\w*)(=?)(.*)$/i) : null
@@ -167,6 +173,7 @@ function parseBody(lines: string[], dialect: Dialect): Body {
             env[m[1]] = m[2]
             for (const d of w.dynamic) problems.push(`${m[1]}: ${d}`)
           }
+          bare.delete(m ? m[1] : w.value)
         }
         continue
       }
@@ -181,18 +188,23 @@ function parseBody(lines: string[], dialect: Dialect): Body {
       }
       const inv = parseInvocation(words)
       if (inv.claude) {
+        if (invokesClaude) problems.push('runs claude more than once; which one is the launcher is unclear')
         invokesClaude = true
         Object.assign(env, inv.env)
         flags = inv.flags
         problems.push(...inv.problems)
       } else if (Object.keys(inv.env).length && words.every((w) => ASSIGN.test(w.value))) {
-        Object.assign(env, inv.env) // bare assignment in a subshell function
+        Object.assign(env, inv.env) // bare assignment: recorded, but claude only sees it when exported
+        for (const k of Object.keys(inv.env)) bare.add(k)
         problems.push(...inv.problems)
       }
     }
   }
+  if (dialect === 'sh') for (const k of bare) problems.push(`${k}: set without export, so claude does not get it`)
   return { env, flags, problems, invokesClaude }
 }
+
+const STMT_HEADS = new Set(['then', 'do', 'else', '{', '(', '!'])
 
 function splitStatements(words: Word[]): Word[][] {
   const out: Word[][] = [[]]
@@ -221,11 +233,16 @@ export function dialectOf(file: string): Dialect {
  * exports of CLAUDE_CONFIG_DIR, the skill's block (one entry per command it defines) and the app's PATH line.
  */
 export function parseRc(file: string, text: string, dialect: Dialect = dialectOf(file)): RcDefinition[] {
-  const lines = text.split(/\r?\n/)
+  const raw = text.split(/\r?\n/)
+  const lines = logicalLines(raw, dialect)
   const out: RcDefinition[] = []
   let inSkill = false
+  const def = (from: number, to: number, kind: RcDefinition['kind'], name: string, b: Body) => {
+    if (!b.invokesClaude && (kind === 'alias' || kind === 'function' || kind === 'skill-block')) b.problems.push(NOT_A_LAUNCHER)
+    return definition(file, lines[from].start + 1, lines[to].end + 1, kind, name, raw.slice(lines[from].start, lines[to].end + 1), b)
+  }
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]
+    const line = lines[i].text
     const t = line.trim()
     if (t === SKILL_BEGIN) {
       inSkill = true
@@ -236,7 +253,7 @@ export function parseRc(file: string, text: string, dialect: Dialect = dialectOf
       continue
     }
     if (t.includes(PATH_MARKER) && !t.startsWith('#')) {
-      out.push({ file, line: i + 1, endLine: i + 1, kind: 'path-line', name: 'PATH', text: line, configDir: null, env: {}, flags: [], problems: [] })
+      out.push({ file, line: lines[i].start + 1, endLine: lines[i].end + 1, kind: 'path-line', name: 'PATH', text: raw[lines[i].start], configDir: null, env: {}, flags: [], problems: [] })
       continue
     }
     if (!t || t.startsWith('#')) continue
@@ -246,18 +263,18 @@ export function parseRc(file: string, text: string, dialect: Dialect = dialectOf
     if (dialect === 'sh' && (m = t.match(/^alias\s+(?:--\s+)?([^=\s]+)=(.*)$/))) {
       const body = shellWords(m[2])[0]?.value ?? ''
       const b = parseBody([body], 'sh')
-      if (b.invokesClaude || 'CLAUDE_CONFIG_DIR' in b.env) out.push(definition(file, i + 1, i + 1, inSkill ? 'skill-block' : 'alias', m[1], [line], b))
+      if (b.invokesClaude || 'CLAUDE_CONFIG_DIR' in b.env) out.push(def(i, i, inSkill ? 'skill-block' : 'alias', m[1], b))
       continue
     }
     if (dialect === 'fish' && (m = t.match(/^alias\s+([^=\s]+)(?:=|\s+)(.*)$/))) {
       const body = shellWords(m[2], 'fish')[0]?.value ?? ''
       const b = parseBody([body], 'fish')
-      if (b.invokesClaude || 'CLAUDE_CONFIG_DIR' in b.env) out.push(definition(file, i + 1, i + 1, 'alias', m[1], [line], b))
+      if (b.invokesClaude || 'CLAUDE_CONFIG_DIR' in b.env) out.push(def(i, i, 'alias', m[1], b))
       continue
     }
     if (dialect === 'powershell' && (m = t.match(/^(?:Set-Alias|New-Alias)\s+(?:-Name\s+)?(\S+)\s+(?:-Value\s+)?(\S+)/i))) {
       const target = m[2].replace(/^['"]|['"]$/g, '')
-      if (/(^|[/\\])claude(\.exe|\.cmd|\.ps1)?$/i.test(target)) out.push(definition(file, i + 1, i + 1, 'alias', m[1], [line], { env: {}, flags: [], problems: [], invokesClaude: true }))
+      if (/(^|[/\\])claude(\.exe|\.cmd|\.ps1)?$/i.test(target)) out.push(def(i, i, 'alias', m[1], { env: {}, flags: [], problems: [], invokesClaude: true }))
       continue
     }
 
@@ -272,6 +289,7 @@ export function parseRc(file: string, text: string, dialect: Dialect = dialectOf
       const name = fn[1]
       let end = i
       const bodyLines: string[] = []
+      let unsure = false
       if (dialect === 'fish') {
         // `end` closes the innermost block (if/for/while/switch/begin), so count them.
         const after = (fn[2] ?? '').replace(/^\s*(--?\S+\s+\S+\s*)*/, '')
@@ -284,20 +302,27 @@ export function parseRc(file: string, text: string, dialect: Dialect = dialectOf
         for (const p of after.split(';').map((x) => x.trim())) take(p)
         while (depth > 0 && end + 1 < lines.length) {
           end++
-          for (const p of lines[end].split(';').map((x) => x.trim())) if (depth > 0) take(p)
+          for (const p of lines[end].text.split(';').map((x) => x.trim())) if (depth > 0) take(p)
         }
+        unsure = depth > 0
       } else {
         let depth = 0
+        const scan: Scan = { opener: null, caseDepth: 0 }
+        unsure = true
         for (let j = i; j < lines.length; j++) {
-          const s = j === i ? (fn[2] ?? '') + (fn[3] ?? '') : lines[j]
-          depth += braceDelta(s)
-          bodyLines.push(j === i ? (fn[3] ?? '') : lines[j])
+          const s = j === i ? (fn[2] ?? '') + (fn[3] ?? '') : lines[j].text
+          depth += braceDelta(s, scan)
+          bodyLines.push(j === i ? (fn[3] ?? '') : lines[j].text)
           end = j
-          if (depth <= 0 && (j > i || /[})]\s*;?\s*$/.test(s))) break
+          if (depth <= 0 && (j > i || /[})]\s*;?\s*$/.test(s))) {
+            unsure = depth < 0 || scan.caseDepth !== 0
+            break
+          }
         }
       }
       const b = parseBody(bodyLines, dialect)
-      if (b.invokesClaude || 'CLAUDE_CONFIG_DIR' in b.env) out.push(definition(file, i + 1, end + 1, inSkill ? 'skill-block' : 'function', name, lines.slice(i, end + 1), b))
+      if (unsure) b.problems.push('could not tell where this function ends; left as is')
+      if (b.invokesClaude || 'CLAUDE_CONFIG_DIR' in b.env) out.push(def(i, end, inSkill ? 'skill-block' : 'function', name, b))
       i = end
       continue
     }
@@ -305,13 +330,44 @@ export function parseRc(file: string, text: string, dialect: Dialect = dialectOf
     // --- top-level CLAUDE_CONFIG_DIR exports (an old hand-made setup that leaks into every shell)
     if (!inSkill && /CLAUDE_CONFIG_DIR\s*=/.test(t) && /^(export\s+|set\s+-\w*x\w*\s+|\$env:)/i.test(t)) {
       const b = dialect === 'powershell' ? parseBody([t], 'powershell') : parseBody([t.replace(/^set\s+-\w+\s+CLAUDE_CONFIG_DIR\s+/, 'export CLAUDE_CONFIG_DIR=')], 'sh')
-      out.push(definition(file, i + 1, i + 1, 'export', 'CLAUDE_CONFIG_DIR', [line], b))
+      out.push(def(i, i, 'export', 'CLAUDE_CONFIG_DIR', b))
     }
   }
   return out
 }
 
-function braceDelta(s: string): number {
+/** One shell statement line as the shell reads it: `\`-newline continuations joined, here-document bodies skipped. */
+interface LogicalLine {
+  text: string
+  start: number // first physical line (0-based)
+  end: number // last physical line, including a here-document body
+}
+
+function logicalLines(raw: string[], dialect: Dialect): LogicalLine[] {
+  const out: LogicalLine[] = []
+  for (let i = 0; i < raw.length; i++) {
+    const start = i
+    let text = raw[i]
+    if (dialect !== 'powershell') {
+      while (i + 1 < raw.length && !text.trim().startsWith('#') && /(^|[^\\])(\\\\)*\\$/.test(text)) text = text.slice(0, -1) + raw[++i]
+      for (const m of text.matchAll(/(?<!<)<<(?!<)-?\s*(['"]?)([A-Za-z_]\w*)\1/g)) {
+        while (i + 1 < raw.length && raw[++i].trim() !== m[2]) {
+          // here-document body: not shell code
+        }
+      }
+    }
+    out.push({ text, start, end: i })
+  }
+  return out
+}
+
+/** Which bracket closes the function body, and whether we are inside `case … esac` (whose `)` close patterns). */
+interface Scan {
+  opener: '{' | '(' | null
+  caseDepth: number
+}
+
+function braceDelta(s: string, scan: Scan): number {
   let d = 0
   let q: string | null = null
   for (let i = 0; i < s.length; i++) {
@@ -321,10 +377,19 @@ function braceDelta(s: string): number {
       else if (c === q) q = null
       continue
     }
+    if (c === '\\') {
+      i++
+      continue
+    }
+    const wordStart = i === 0 || /[\s;&|(]/.test(s[i - 1])
     if (c === '#' && (i === 0 || /\s/.test(s[i - 1]))) break
+    if (wordStart && /^case\b/.test(s.slice(i))) scan.caseDepth++
+    else if (wordStart && /^esac\b/.test(s.slice(i))) scan.caseDepth = Math.max(0, scan.caseDepth - 1)
     if (c === "'" || c === '"') q = c
-    else if (c === '{' || c === '(') d++
-    else if (c === '}' || c === ')') d--
+    else if (c === '{' || c === '(') {
+      scan.opener ??= c
+      if (c === scan.opener && !(c === '(' && scan.caseDepth)) d++
+    } else if ((c === '}' && scan.opener === '{') || (c === ')' && scan.opener === '(' && !scan.caseDepth)) d--
   }
   return d
 }

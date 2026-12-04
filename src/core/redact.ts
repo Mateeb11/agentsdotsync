@@ -2,7 +2,7 @@
 
 export const MASK = '••••••'
 
-const SECRET_KEY = /(token|secret|password|passwd|api[-_]?key|apikey|private[-_]?key|credential|auth|oauth|cookie|session[-_]?key|^userid$|^machineid$)/i
+const SECRET_KEY = /(token|secret|password|passwd|api[-_]?key|apikey|private[-_]?key|credential|auth|oauth|cookie|session[-_]?key|custom[-_]?headers|^userid$|^machineid$)/i
 // Keys whose values are hidden but whose names are kept, e.g. MCP server env vars and headers.
 const MASK_VALUES = /^(env|headers)$/i
 // Keys hidden completely, names included (account details).
@@ -51,7 +51,7 @@ export function redactText(text: string): string {
   return out
 }
 
-function isSecretKey(key: string): boolean {
+export function isSecretKey(key: string): boolean {
   return SECRET_KEY.test(key) && !SAFE_KEY.test(key)
 }
 
