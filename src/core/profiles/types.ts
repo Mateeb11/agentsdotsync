@@ -5,6 +5,17 @@ export type AccountType = 'claude-ai' | 'api-key' | 'vertex' | 'bedrock'
 export type OS = 'darwin' | 'linux' | 'win32'
 export type ShareItem = 'skills' | 'agents' | 'commands' | 'CLAUDE.md' | 'settings.local.json' | 'statusline-command.sh'
 
+/**
+ * A command run before claude starts (e.g. an MCP sync script carried over from a `claude()` shell wrapper).
+ * `run` is stored as written ("$HOME/.claude/sync-mcp-servers.sh"); only a leading $HOME/~ is expanded.
+ */
+export interface BeforeStartStep {
+  run: string
+  skipInsideSession: boolean // CLAUDECODE set (started from inside a Claude session) → skipped
+  continueOnError: boolean // failure prints a message and claude still starts
+  from?: string // where it came from, e.g. "rc:~/.zshrc:79"
+}
+
 /** One entry of `~/.claude-profiles.json` (the claude-profiles skill's format; unknown keys are kept on write). */
 export interface RegistryProfile {
   name: string // [a-z0-9][a-z0-9-]{0,31}
@@ -13,6 +24,7 @@ export interface RegistryProfile {
   skip_permissions: boolean
   env: Record<string, string> // account + model env (no secrets)
   account?: { type: AccountType; project?: string; region?: string; awsProfile?: string } // app field, derived from env when missing
+  before_start?: BeforeStartStep[] // overrides the registry-wide list for this profile ([] = none)
   [extra: string]: unknown
 }
 
@@ -22,6 +34,7 @@ export interface Registry {
   shared?: ShareItem[]
   profiles: RegistryProfile[]
   launcher?: 'shims' | 'rc' // app writes "shims"; the skill (unchanged) uses its rc block
+  before_start?: BeforeStartStep[] // run before claude for every profile (unless a profile overrides it)
   [extra: string]: unknown
 }
 
@@ -96,6 +109,7 @@ export interface LaunchSpec {
   claude: string | null // resolved real claude binary
   loginFound: boolean | null
   problems: string[]
+  beforeStart?: BeforeStartStep[] // pre-launch steps, in order
 }
 
 export interface ProfileView {

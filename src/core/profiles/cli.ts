@@ -150,7 +150,7 @@ export async function adsMain(argv: string[], opts: { env?: ProfilesEnv; io?: Cl
   }
   if (rest[0] === '--check') {
     const checked = await checkLaunch(r.registry, spec, e)
-    for (const l of formatSpec(checked, r.registry)) io.out(l)
+    for (const l of formatSpec(checked, r.registry, e)) io.out(l)
     return checked.problems.length ? 1 : 0
   }
   if (!spec.claude) {
@@ -193,6 +193,7 @@ export async function profileCommand(sub: string | undefined, args: string[], fl
           for (const n of c.notes) io.out(`  note: ${n}`)
         }
         for (const s of plan.skipped) io.out(`Skipped ${s.name}: ${s.reason}`)
+        for (const k of plan.keptAsIs) io.out(`Kept as is: ${k.name} (${displayPath(k.file, e.home)}:${k.line}) — ${k.reason}`)
         if (!plan.adopted.length && !plan.changeSet.actions.length) {
           io.out('Nothing to adopt.')
           return 0
@@ -290,7 +291,7 @@ async function checkCommand(e: ProfilesEnv, io: CliIO, name?: string): Promise<n
     if (!r.registry) throw new Error('No registry yet.')
     const spec = await checkLaunch(r.registry, buildLaunch(r.registry, name, [], e.env, e.os, { home: e.home }), e)
     io.out('')
-    for (const l of formatSpec(spec, r.registry)) io.out(l)
+    for (const l of formatSpec(spec, r.registry, e)) io.out(l)
   }
   return health.some((h) => h.level === 'error') ? 1 : 0
 }

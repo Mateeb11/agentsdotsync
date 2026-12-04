@@ -41,6 +41,7 @@
   "scripts": {
     "dev": "tsx watch src/cli.ts --no-open --port 4417",
     "dev:web": "npm --prefix web run dev",
+    "prebuild": "node -e \"const fs=require('fs');let n=[];try{n=fs.readdirSync('dist',{withFileTypes:true})}catch{}for(const f of n)if(f.isFile()&&/\\.js(\\.map)?$/.test(f.name))fs.rmSync('dist/'+f.name)\"",
     "build": "npm --prefix web run build && tsup src/cli.ts src/ads.ts --format esm --target node20 --clean=false --out-dir dist",
     "start": "node dist/cli.js",
     "test": "vitest run",

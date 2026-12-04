@@ -4,10 +4,11 @@
 // never shadowed.
 
 import { SHIM_MARKER } from './detect.js'
-import { PATH_MARKER } from './rcparse.js'
 import { expandConfigDir, isPrimaryConfigDir, onPath, pathFor, shimDir, type ProfilesEnv } from './paths.js'
 import { allEnvKeys } from './registry.js'
-import type { Action, OS, Registry, RegistryProfile } from './types.js'
+import { stepsFor } from './before-start.js'
+import { PATH_MARKER, shellWords } from './rcparse.js'
+import type { Action, BeforeStartStep, OS, Registry, RegistryProfile } from './types.js'
 
 export { SHIM_MARKER, shimDir }
 
@@ -58,7 +59,9 @@ function shConfigDir(stored: string): string {
 export function shimPaths(command: string, e: Pick<ProfilesEnv, 'home' | 'os' | 'env'>): string[] {
   const p = pathFor(e.os)
   const dir = shimDir(e)
-  return e.os === 'win32' ? [p.join(dir, `${command}.cmd`), p.join(dir, `${command}.ps1`)] : [p.join(dir, command)]
+  // Windows: only a .cmd — it works from cmd and PowerShell; a .ps1 would win in PowerShell and the default
+  // "Restricted" execution policy refuses to run it.
+  return e.os === 'win32' ? [p.join(dir, `${command}.cmd`)] : [p.join(dir, command)]
 }
 
 /** The command file(s) for one profile on this OS. */
@@ -70,20 +73,36 @@ export function shimFiles(reg: Registry, profile: RegistryProfile, e: Pick<Profi
   const args = claudeArgs(profile)
   const files = shimPaths(profile.command, e)
   for (const f of files) assertNotClaude(f)
-  if (e.os !== 'win32') {
-    return [{ path: files[0], content: shContent(profile, primary, keys, args), mode: 0o755 }]
-  }
-  return [
-    { path: files[0], content: cmdContent(profile, primary, keys, args), mode: 0o644 },
-    { path: files[1], content: ps1Content(profile, primary, keys, args), mode: 0o644 },
-  ]
+  const steps = stepsFor(reg, profile)
+  if (e.os !== 'win32') return [{ path: files[0], content: shContent(profile, primary, keys, args, steps), mode: 0o755 }]
+  return [{ path: files[0], content: cmdContent(profile, primary, keys, args, steps), mode: 0o644 }]
 }
 
 function header(profile: RegistryProfile, comment: string): string[] {
   return [`${comment} ${SHIM_MARKER} — profile "${profile.name}". Change it with: adsync profile edit ${profile.name}`]
 }
 
-function shContent(profile: RegistryProfile, primary: boolean, clear: string[], args: string[]): string {
+/** One pre-launch step as sh: same checks as the launcher (inside-session skip, executable test, message on failure). */
+function shStep(s: BeforeStartStep, label: string): string {
+  const words = shellWords(s.run).map((w) => w.value)
+  const { home, rest } = splitHome(words[0] ?? '', 'linux')
+  const prog = home ? `"$HOME${shDouble(rest)}"` : shSingle(rest)
+  const run = [prog, ...words.slice(1).map(shSingle)].join(' ')
+  const tests = [...(s.skipInsideSession ? ['[ -z "${CLAUDECODE:-}" ]'] : []), `[ -x ${prog} ]`].join(' && ')
+  const onFail = s.continueOnError ? `echo "${label}: pre-launch step failed, continuing" >&2` : `{ echo "${label}: pre-launch step failed" >&2; exit 1; }`
+  return `if ${tests}; then ${run} || ${onFail}; fi`
+}
+
+function cmdStep(s: BeforeStartStep, label: string): string {
+  const words = shellWords(s.run).map((w) => w.value)
+  const { home, rest } = splitHome(words[0] ?? '', 'win32')
+  const prog = `"${home ? '%USERPROFILE%' : ''}${cmdValue(rest)}"`
+  const run = [prog, ...words.slice(1).map((a) => `"${cmdValue(a)}"`)].join(' ')
+  const onFail = s.continueOnError ? `echo ${label}: pre-launch step failed, continuing 1>&2` : `(echo ${label}: pre-launch step failed 1>&2 & exit /b 1)`
+  return `${s.skipInsideSession ? 'if not defined CLAUDECODE ' : ''}if exist ${prog} call ${run} || ${onFail}`
+}
+
+function shContent(profile: RegistryProfile, primary: boolean, clear: string[], args: string[], steps: BeforeStartStep[]): string {
   const lines = ['#!/bin/sh', ...header(profile, '#')]
   lines.push(`if command -v ads >/dev/null 2>&1; then exec ads ${shSingle(profile.name)} "$@"; fi`)
   lines.push('# AgentsDotSync is not installed: start claude directly with the same settings.')
@@ -91,11 +110,12 @@ function shContent(profile: RegistryProfile, primary: boolean, clear: string[], 
   if (unset.length) lines.push(`unset ${unset.join(' ')}`)
   if (!primary) lines.push(`export CLAUDE_CONFIG_DIR=${shConfigDir(profile.config_dir)}`)
   for (const [k, v] of Object.entries(profile.env)) lines.push(`export ${k}=${shSingle(v)}`)
+  for (const st of steps) lines.push(shStep(st, profile.command))
   lines.push(`exec claude${args.map((a) => ' ' + shSingle(a)).join('')} "$@"`)
   return lines.join('\n') + '\n'
 }
 
-function cmdContent(profile: RegistryProfile, primary: boolean, clear: string[], args: string[]): string {
+function cmdContent(profile: RegistryProfile, primary: boolean, clear: string[], args: string[], steps: BeforeStartStep[]): string {
   const lines = ['@echo off', ...header(profile, 'rem'), 'setlocal']
   lines.push('where ads >nul 2>nul')
   lines.push(`if %ERRORLEVEL%==0 (`, `  call ads ${profile.name} %*`, '  exit /b %ERRORLEVEL%', ')')
@@ -106,29 +126,9 @@ function cmdContent(profile: RegistryProfile, primary: boolean, clear: string[],
     lines.push(`set "CLAUDE_CONFIG_DIR=${home ? '%USERPROFILE%' : ''}${cmdValue(rest)}"`)
   }
   for (const [k, v] of Object.entries(profile.env)) lines.push(`set "${k}=${cmdValue(v)}"`)
+  for (const st of steps) lines.push(cmdStep(st, profile.command))
   lines.push(`call claude${args.map((a) => ` "${cmdValue(a)}"`).join('')} %*`)
   lines.push('exit /b %ERRORLEVEL%')
-  return lines.join('\r\n') + '\r\n'
-}
-
-function ps1Content(profile: RegistryProfile, primary: boolean, clear: string[], args: string[]): string {
-  const lines = [...header(profile, '#')]
-  lines.push(`if (Get-Command ads -CommandType Application,ExternalScript -ErrorAction SilentlyContinue) { & ads ${psSingle(profile.name)} @args; exit $LASTEXITCODE }`)
-  lines.push('# AgentsDotSync is not installed: start claude directly with the same settings (restored afterwards).')
-  const touched = [...new Set([...clear, 'CLAUDE_CONFIG_DIR', ...Object.keys(profile.env)])]
-  lines.push(`$saved = @{}; foreach ($k in @(${touched.map(psSingle).join(', ')})) { $saved[$k] = [Environment]::GetEnvironmentVariable($k, 'Process') }`)
-  lines.push('try {')
-  for (const k of [...clear, ...(primary ? ['CLAUDE_CONFIG_DIR'] : [])]) lines.push(`  Remove-Item Env:${k} -ErrorAction SilentlyContinue`)
-  if (!primary) {
-    const { home, rest } = splitHome(profile.config_dir, 'win32')
-    lines.push(`  $env:CLAUDE_CONFIG_DIR = ${home ? `$HOME + ${psSingle(rest)}` : psSingle(rest)}`)
-  }
-  for (const [k, v] of Object.entries(profile.env)) lines.push(`  $env:${k} = ${psSingle(v)}`)
-  lines.push(`  & claude${args.map((a) => ' ' + psSingle(a)).join('')} @args`)
-  lines.push('} finally {')
-  lines.push("  foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k], 'Process') }")
-  lines.push('}')
-  lines.push('exit $LASTEXITCODE')
   return lines.join('\r\n') + '\r\n'
 }
 

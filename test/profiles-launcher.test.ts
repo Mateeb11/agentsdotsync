@@ -104,10 +104,11 @@ describe('shims', () => {
     expect(f.content).not.toMatch(/export CLAUDE_CONFIG_DIR/)
     expect(f.content).toMatch(/unset .*CLAUDE_CONFIG_DIR/)
   })
-  it('Windows: .cmd (setlocal, call ads) and .ps1 (restores env) in %LOCALAPPDATA%', () => {
-    const [cmd, ps1] = shimFiles(REG, REG.profiles[1], e('win32'))
+  it('Windows: only a .cmd (setlocal, call ads, same fallback) in %LOCALAPPDATA% — no .ps1', () => {
+    const files = shimFiles(REG, REG.profiles[1], e('win32'))
+    expect(files).toHaveLength(1)
+    const [cmd] = files
     expect(cmd.path).toBe('C:\\Users\\m\\AppData\\Local\\agentsdotsync\\bin\\claude-work.cmd')
-    expect(ps1.path.endsWith('claude-work.ps1')).toBe(true)
     expect(cmd.content).toContain('rem managed by agentsdotsync')
     expect(cmd.content).toContain('setlocal')
     expect(cmd.content).toContain('call ads work %*')
@@ -115,9 +116,18 @@ describe('shims', () => {
     expect(cmd.content).toContain('set "CLAUDE_CODE_USE_BEDROCK="')
     expect(cmd.content).toContain('call claude "--dangerously-skip-permissions" %*')
     expect(cmd.content).toContain('\r\n')
-    expect(ps1.content).toContain("& ads 'work' @args")
-    expect(ps1.content).toContain("$env:CLAUDE_CONFIG_DIR = $HOME + '/.claude-work'")
-    expect(ps1.content).toContain('finally')
+  })
+  it('pre-launch steps go into the sh and .cmd fallbacks with the same checks', () => {
+    const reg: Registry = { ...REG, before_start: [{ run: '$HOME/.claude/sync-mcp-servers.sh', skipInsideSession: true, continueOnError: true }] }
+    const [sh] = shimFiles(reg, reg.profiles[1], e('darwin'))
+    expect(sh.content).toContain(
+      `if [ -z "\${CLAUDECODE:-}" ] && [ -x "$HOME/.claude/sync-mcp-servers.sh" ]; then "$HOME/.claude/sync-mcp-servers.sh" || echo "claude-work: pre-launch step failed, continuing" >&2; fi\nexec claude`,
+    )
+    const [cmd] = shimFiles(reg, reg.profiles[1], e('win32'))
+    expect(cmd.content).toContain('if not defined CLAUDECODE if exist "%USERPROFILE%/.claude/sync-mcp-servers.sh" call "%USERPROFILE%/.claude/sync-mcp-servers.sh" || echo claude-work: pre-launch step failed, continuing 1>&2')
+    // a profile can opt out
+    const own: Registry = { ...reg, profiles: [{ ...reg.profiles[1], before_start: [] }] }
+    expect(shimFiles(own, own.profiles[0], e('darwin'))[0].content).not.toContain('sync-mcp-servers')
   })
   it('never creates a command named claude', () => {
     for (const n of ['claude', 'CLAUDE.cmd', '/x/claude.ps1', 'C:\\x\\claude.exe']) expect(() => assertNotClaude(n)).toThrow()
@@ -181,6 +191,54 @@ describe.skipIf(IS_WIN)('shims and launcher end to end (sh)', () => {
     expect(got).toContain('ARGS=--dangerously-skip-permissions -p hi')
     expect(got).toContain('BED=<unset>')
     expect(got).toContain('KEEP=yes')
+  })
+})
+
+describe.skipIf(IS_WIN)('pre-launch steps (sh)', () => {
+  function setup(step: { failing?: boolean; continueOnError?: boolean } = {}) {
+    const home = tmpDir()
+    const bin = path.join(home, 'bin')
+    const out = path.join(home, 'out.txt')
+    write(path.join(bin, 'claude'), `#!/bin/sh\necho "CLAUDE $CLAUDE_CONFIG_DIR" >> "${out}"\nexit 0\n`, 0o755)
+    write(path.join(home, '.claude/sync-mcp-servers.sh'), `#!/bin/sh\necho "STEP $CLAUDE_CONFIG_DIR" >> "${out}"\nexit ${step.failing ? 5 : 0}\n`, 0o755)
+    const reg: Registry = { ...REG, before_start: [{ run: '$HOME/.claude/sync-mcp-servers.sh', skipInsideSession: true, continueOnError: step.continueOnError ?? true }] }
+    const m = fakeMachine(home, { pathDirs: [bin], os: 'linux' })
+    const env = { HOME: home, PATH: `${bin}:/usr/bin:/bin` }
+    return { home, out, reg, m, env, bin }
+  }
+  it('runLaunch runs the step first, with the profile env', async () => {
+    const { home, out, reg, m, env } = setup()
+    const spec = buildLaunch(reg, 'work', [], env, 'linux', { home })
+    expect(formatSpec(spec, reg, { home, os: 'linux' }).join('\n')).toContain('Before start: $HOME/.claude/sync-mcp-servers.sh  (skipped inside a session, failures continue)')
+    const res = await runLaunch(spec, { registry: reg, env: m.e, baseEnv: env, onNotice: () => {} })
+    expect(res.code).toBe(0)
+    expect(readFileSync(out, 'utf8')).toBe(`STEP ${home}/.claude-work\nCLAUDE ${home}/.claude-work\n`)
+  })
+  it('skips inside a session; a failing step continues or stops per continueOnError', async () => {
+    const a = setup()
+    const spec = buildLaunch(a.reg, 'work', [], { ...a.env, CLAUDECODE: '1' }, 'linux', { home: a.home })
+    await runLaunch(spec, { registry: a.reg, env: a.m.e, baseEnv: { ...a.env, CLAUDECODE: '1' }, onNotice: () => {} })
+    expect(readFileSync(a.out, 'utf8')).toBe(`CLAUDE ${a.home}/.claude-work\n`)
+
+    const b = setup({ failing: true })
+    const notes: string[] = []
+    const r1 = await runLaunch(buildLaunch(b.reg, 'work', [], b.env, 'linux', { home: b.home }), { registry: b.reg, env: b.m.e, baseEnv: b.env, onNotice: (l) => notes.push(l) })
+    expect(r1.code).toBe(0)
+    expect(notes.join()).toMatch(/failed \(exit 5\), continuing/)
+
+    const c = setup({ failing: true, continueOnError: false })
+    const r2 = await runLaunch(buildLaunch(c.reg, 'work', [], c.env, 'linux', { home: c.home }), { registry: c.reg, env: c.m.e, baseEnv: c.env, onNotice: () => {} })
+    expect(r2.code).toBe(1)
+    expect(readFileSync(c.out, 'utf8')).not.toContain('CLAUDE')
+  })
+  it('the sh shim fallback runs the step too (and skips it inside a session)', () => {
+    const { home, out, reg, m, bin } = setup()
+    const [shim] = shimFiles(reg, reg.profiles[1], m.e)
+    write(shim.path, shim.content, shim.mode)
+    execFileSync(shim.path, [], { env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` } })
+    expect(readFileSync(out, 'utf8')).toBe(`STEP ${home}/.claude-work\nCLAUDE ${home}/.claude-work\n`)
+    execFileSync(shim.path, [], { env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, CLAUDECODE: '1' } })
+    expect(readFileSync(out, 'utf8').split('\n').filter((l) => l.startsWith('STEP'))).toHaveLength(1)
   })
 })
 

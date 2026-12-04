@@ -1,6 +1,7 @@
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { analyzeWrapper } from '../src/core/profiles/before-start.js'
 import { displayPath, expandConfigDir, isPrimaryConfigDir, keychainService } from '../src/core/profiles/paths.js'
 import { parseRc, shellWords } from '../src/core/profiles/rcparse.js'
 import { accountOf, readRegistry, suggestCommand, suggestFolder, validateCommandName, validateProfileName, writeRegistry } from '../src/core/profiles/registry.js'
@@ -148,4 +149,36 @@ describe('rc parsing', () => {
 
 describe('fixture sanity', () => {
   it('helpers resolve', () => expect(path.isAbsolute(tmpDir())).toBe(true))
+})
+
+describe('claude() wrapper → pre-launch steps', () => {
+  const ZSH_WRAPPER = [
+    'claude() {',
+    '  if [[ -z "$CLAUDECODE" && -x "$HOME/.claude/sync-mcp-servers.sh" ]]; then',
+    '    "$HOME/.claude/sync-mcp-servers.sh" || echo "claude: MCP sync failed, continuing" >&2',
+    '  fi',
+    '  command claude "$@"',
+    '}',
+  ].join('\n')
+  it('reads the exact zsh wrapper into one step', () => {
+    const [def] = parseRc('/h/.zshrc', ZSH_WRAPPER)
+    expect(def).toMatchObject({ kind: 'function', name: 'claude', line: 1, endLine: 6, configDir: null })
+    expect(analyzeWrapper(def, '/h')).toEqual({
+      steps: [{ run: '$HOME/.claude/sync-mcp-servers.sh', skipInsideSession: true, continueOnError: true, from: 'rc:~/.zshrc:1' }],
+      problems: [],
+    })
+  })
+  it('one-line bash and fish wrappers', () => {
+    const [b] = parseRc('/h/.bashrc', 'claude() { ~/bin/pre.sh --quiet || return 1; command claude "$@"; }')
+    expect(analyzeWrapper(b).steps).toEqual([{ run: '~/bin/pre.sh --quiet', skipInsideSession: false, continueOnError: false, from: 'rc:/h/.bashrc:1' }])
+    const [f] = parseRc('/h/.config/fish/config.fish', 'function claude\n  if test -z "$CLAUDECODE"; and test -x $HOME/s.sh\n    $HOME/s.sh\n  end\n  command claude $argv\nend')
+    expect(analyzeWrapper(f)).toMatchObject({ steps: [{ run: '$HOME/s.sh', skipInsideSession: true, continueOnError: true }], problems: [] })
+  })
+  it('lists what cannot be carried over', () => {
+    const [d] = parseRc('/h/.zshrc', 'claude() {\n  export FOO=1\n  command claude --verbose "$@"\n  echo done\n}')
+    const p = analyzeWrapper(d).problems.join(' | ')
+    expect(p).toMatch(/changes the shell/)
+    expect(p).toMatch(/adds --verbose/)
+    expect(p).toMatch(/after claude exits/)
+  })
 })

@@ -3,6 +3,7 @@
 // `ads <profile>` does the same thing; only after approval are the old rc lines commented out (never deleted).
 
 import { readFile } from 'node:fs/promises'
+import { analyzeWrapper, describeStep, sameSteps } from './before-start.js'
 import { detectSetup } from './detect.js'
 import { buildLaunch } from './launcher.js'
 import { displayPath, expandConfigDir, isPrimaryConfigDir, normDir, type ProfilesEnv } from './paths.js'
@@ -67,6 +68,7 @@ export function profileFromDefinition(def: RcDefinition, e: Pick<ProfilesEnv, 'h
 
 /** Old launcher vs `ads <profile>`: same folder string, same env, same flags? */
 export function compareAdoption(c: AdoptCandidate, desired: Registry, e: Pick<ProfilesEnv, 'home' | 'os'>, rcDefs: RcDefinition[] = []): Comparison {
+  const wrapper = findWrapper(rcDefs)
   const spec = buildLaunch(desired, c.profile.name, [], { HOME: e.home }, e.os, { home: e.home, resolveClaude: () => 'claude' })
   const newEnv = { ...spec.set }
   delete newEnv.CLAUDE_CONFIG_DIR
@@ -82,13 +84,40 @@ export function compareAdoption(c: AdoptCandidate, desired: Registry, e: Pick<Pr
   const notes: string[] = []
   const clears = spec.unset
   if (clears.length) notes.push(`new also clears ${clears.join(' ')} first, so env left over from another profile can't leak in`)
-  const wrapper = rcDefs.find((d) => d.name === 'claude' && (d.kind === 'function' || d.kind === 'alias'))
-  if (wrapper && !/\bcommand\s+claude\b/.test(c.definition.text)) {
-    notes.push(
-      `the old command ran through your \`claude\` ${wrapper.kind} (${displayPath(wrapper.file, e.home)}:${wrapper.line}); the new one starts the real claude directly, so whatever that ${wrapper.kind} does first (e.g. an MCP sync script) no longer runs for this profile`,
-    )
+  // Pre-launch steps: what the old command ran first (through a `claude()` wrapper) vs. the new before_start list.
+  const through = wrapper && goesThroughWrapper(c.definition) ? analyzeWrapper(wrapper, e.home) : null
+  const oldSteps = through?.steps ?? []
+  const newSteps = spec.beforeStart ?? []
+  if (!sameSteps(oldSteps, newSteps)) {
+    differences.push(`pre-launch steps: old ${oldSteps.map(describeStep).join(', ') || '(none)'}, new ${newSteps.map(describeStep).join(', ') || '(none)'}`)
+  } else {
+    for (const s of oldSteps) notes.push(`pre-launch step kept ✓: ${describeStep(s)}${s.from ? `, from ${s.from}` : ''}`)
   }
+  for (const p of through?.problems ?? []) differences.push(`claude() wrapper: ${p}`)
+  if (wrapper && through) notes.push(`your \`claude\` ${wrapper.kind} (${displayPath(wrapper.file, e.home)}:${wrapper.line}) stays as is; plain claude keeps using it`)
   return { equal: differences.length === 0, differences, notes, old, new: { configDir: spec.configDir, env: newEnv, flags: spec.args, clears } }
+}
+
+/** A shell-level `claude` function/alias (not the skill's block) that wraps the real command. */
+export function findWrapper(rcDefs: RcDefinition[]): RcDefinition | null {
+  return rcDefs.find((d) => d.name === 'claude' && (d.kind === 'function' || d.kind === 'alias')) ?? null
+}
+
+/** An alias/function that calls plain `claude` goes through the wrapper; `command claude` / a path skips it. */
+export function goesThroughWrapper(def: RcDefinition): boolean {
+  return !/\bcommand\s+claude\b/.test(def.text) && !/[/\\]claude(\.exe|\.cmd)?\b/.test(def.text)
+}
+
+/** Launchers that start the primary (no CLAUDE_CONFIG_DIR, e.g. `alias claude-me="claude --dangerously-skip-permissions"`): left untouched. */
+export function keptAsIs(detected: Pick<DetectedSetup, 'rcDefinitions'>): { name: string; file: string; line: number; reason: string }[] {
+  return detected.rcDefinitions
+    .filter((d) => (d.kind === 'alias' || d.kind === 'function') && !d.configDir)
+    .map((d) => ({
+      name: d.name,
+      file: d.file,
+      line: d.line,
+      reason: d.name === 'claude' ? 'your claude wrapper; plain claude keeps using it' : 'starts the primary account (plain claude settings); works as before',
+    }))
 }
 
 /** Unmanaged launchers to offer: adoptable, not already in the registry, folder not ignored. */
@@ -115,6 +144,8 @@ export interface AdoptPlan {
   desired: Registry
   adopted: { candidate: AdoptCandidate; comparison: Comparison }[]
   skipped: { name: string; reason: string }[]
+  /** Launchers left exactly as they are (primary aliases, the claude() wrapper). */
+  keptAsIs: { name: string; file: string; line: number; reason: string }[]
 }
 
 export interface AdoptOptions {
@@ -146,6 +177,7 @@ export async function planAdopt(e: ProfilesEnv, opts: AdoptOptions = {}): Promis
   desired.launcher = 'shims'
   const comments: RcCommentRequest[] = []
   const adopted: AdoptPlan['adopted'] = []
+  const adoptedCands: AdoptCandidate[] = []
   const replacing = chosen.map((c) => c.definition.name)
   const existing = new Set([...detected.pathCommands.filter((p) => !p.managedByApp).map((p) => p.name), ...detected.rcDefinitions.filter((d) => d.kind === 'alias' || d.kind === 'function').map((d) => d.name)])
   for (const c of chosen) {
@@ -168,11 +200,24 @@ export async function planAdopt(e: ProfilesEnv, opts: AdoptOptions = {}): Promis
       for (let n = d.line; n <= (d.endLine ?? d.line); n++) lines.push(n)
       comments.push({ file: d.file, lines, text: lines.map((n) => text[n - 1]), note: shim })
     }
+    adoptedCands.push(c)
+  }
+
+  // Carry the claude() wrapper's pre-launch steps over, so the adopted commands still run them.
+  const wrapper = findWrapper(detected.rcDefinitions)
+  if (wrapper && desired.before_start === undefined) {
+    const steps = analyzeWrapper(wrapper, e.home).steps
+    if (steps.length && adoptedCands.some((c) => goesThroughWrapper(c.definition))) desired.before_start = steps
+  }
+  for (const c of adoptedCands) {
+    const p = desired.profiles.find((x) => x.name === c.profile.name)!
+    // A launcher that bypassed the wrapper keeps bypassing it.
+    if (desired.before_start?.length && !(wrapper && goesThroughWrapper(c.definition)) && p.before_start === undefined) p.before_start = []
     adopted.push({ candidate: c, comparison: compareAdoption(c, desired, e, detected.rcDefinitions) })
   }
   const title = adopted.length ? `Adopt ${adopted.map((a) => a.candidate.definition.name).join(', ')}` : 'Adopt (nothing to adopt)'
   const changeSet = await planRegistry(e, desired, { title, rcComments: comments })
   // With nothing adopted, don't create a registry just to hold the primary (unless folders were marked ignored).
   if (!adopted.length && !opts.ignore?.length) changeSet.actions = changeSet.actions.filter((a) => a.kind !== 'write-file' || a.path !== e.registryPath)
-  return { changeSet, desired, adopted, skipped }
+  return { changeSet, desired, adopted, skipped, keptAsIs: keptAsIs(detected) }
 }

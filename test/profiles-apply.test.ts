@@ -92,6 +92,43 @@ describe.skipIf(IS_WIN)('adopt on a copy of this Mac (claude-work alias, ignored
     expect((await readChanges(m.e))[0].undone).toBe(true)
   })
 
+  it('keeps the claude() wrapper behaviour: its pre-launch step is carried over; claude-me and claude() stay byte-identical', async () => {
+    const home = macHome()
+    const m = fakeMachine(home)
+    const zsh = () => readFileSync(path.join(home, '.zshrc'), 'utf8').split('\n')
+    const before = zsh()
+    const fnStart = before.indexOf('claude() {')
+    const fnLines = before.slice(fnStart, fnStart + 6)
+    expect(fnLines[5]).toBe('}')
+    const meLine = before.find((l) => l.startsWith('alias claude-me='))!
+
+    const plan = await planAdopt(m.e, { names: ['claude-work'] })
+    expect(plan.desired.before_start).toEqual([{ run: '$HOME/.claude/sync-mcp-servers.sh', skipInsideSession: true, continueOnError: true, from: `rc:~/.zshrc:${fnStart + 1}` }])
+    const cmp = plan.adopted[0].comparison
+    expect(cmp.equal).toBe(true)
+    expect(cmp.notes).toContain(`pre-launch step kept ✓: $HOME/.claude/sync-mcp-servers.sh (skipped inside a session; failures continue), from rc:~/.zshrc:${fnStart + 1}`)
+    expect(cmp.notes.join()).toMatch(/stays as is; plain claude keeps using it/)
+    expect(plan.keptAsIs.map((k) => k.name)).toEqual(['claude-yolo', 'claude-me', 'claude'])
+    // no comment action touches anything but the claude-work line
+    const comments = plan.changeSet.actions.filter((a) => a.kind === 'comment-rc-lines')
+    expect(comments).toHaveLength(1)
+    expect((comments[0] as { text: string[] }).text).toEqual([WORK_ALIAS])
+    const shim = plan.changeSet.actions.find((a) => a.kind === 'write-file' && a.path.endsWith('claude-work')) as { content: string }
+    expect(shim.content).toContain('[ -x "$HOME/.claude/sync-mcp-servers.sh" ]')
+
+    await applyChangeSet(plan.changeSet, m.e)
+    const after = zsh()
+    expect(after.slice(fnStart, fnStart + 6)).toEqual(fnLines)
+    expect(after.find((l) => l.startsWith('alias claude-me='))).toBe(meLine)
+    expect(after.filter((l, i) => l !== before[i])).toEqual([`# agentsdotsync: replaced by ~/.local/bin/claude-work — ${WORK_ALIAS}`])
+    // doctor doesn't flag the primary aliases or the wrapper
+    const health = await doctor(m.e)
+    expect(health.filter((h) => /claude-me|claude-yolo|claude\(\)|wrapper/.test(h.message))).toEqual([])
+    const c = capture()
+    await profileCommand('adopt', [], { dryRun: true }, { env: m.e, io: c.io })
+    expect(c.out.join('\n')).toMatch(/Kept as is: claude-me \(~\/\.zshrc:\d+\)/)
+  })
+
   it('undo un-comments surgically when the rc file changed after apply', async () => {
     const home = macHome()
     const m = fakeMachine(home)

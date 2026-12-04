@@ -273,18 +273,18 @@ export function parseRc(file: string, text: string, dialect: Dialect = dialectOf
       let end = i
       const bodyLines: string[] = []
       if (dialect === 'fish') {
+        // `end` closes the innermost block (if/for/while/switch/begin), so count them.
         const after = (fn[2] ?? '').replace(/^\s*(--?\S+\s+\S+\s*)*/, '')
-        const parts = after.split(';').map((s) => s.trim())
-        let closed = false
-        for (const p of parts) {
-          if (p === 'end') closed = true
-          else if (p) bodyLines.push(p)
+        let depth = 1
+        const take = (stmt: string) => {
+          if (/^(if|for|while|switch|begin|function)\b/.test(stmt)) depth++
+          if (stmt === 'end') depth--
+          if (depth > 0 && stmt) bodyLines.push(stmt)
         }
-        while (!closed && end + 1 < lines.length) {
+        for (const p of after.split(';').map((x) => x.trim())) take(p)
+        while (depth > 0 && end + 1 < lines.length) {
           end++
-          const s = lines[end].trim()
-          if (s === 'end') closed = true
-          else bodyLines.push(s)
+          for (const p of lines[end].split(';').map((x) => x.trim())) if (depth > 0) take(p)
         }
       } else {
         let depth = 0
