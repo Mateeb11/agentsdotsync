@@ -11,9 +11,10 @@ import path from 'node:path'
 import { liveSessions } from '../providers/claude/live.js'
 import { profileFromDir } from '../providers/claude/profiles.js'
 import { redactJson } from '../redact.js'
+import { expandConfigDir, isPrimaryConfigDir } from './paths.js'
 import type { ChangeSet, Registry, RegistryProfile } from './types.js'
 
-// ---- small shared helpers (used by the other feature modules; replace with paths.ts/registry.ts once they land) ----
+// ---- small shared helpers (used by the other feature modules), built on paths.ts ----
 
 export class ProfileFeatureError extends Error {
   constructor(message: string) {
@@ -22,21 +23,20 @@ export class ProfileFeatureError extends Error {
   }
 }
 
+/** A stored path with a leading `~` / `$HOME` expanded exactly like the launcher does (paths.ts). */
 export function expandHome(p: string, home = os.homedir()): string {
-  if (p === '~') return home
-  if (p.startsWith('~/') || p.startsWith('~\\')) return path.join(home, p.slice(2))
-  if (p.startsWith('$HOME/')) return path.join(home, p.slice(6))
-  return p
+  return expandConfigDir(p, home)
 }
 
 /** The primary profile runs with CLAUDE_CONFIG_DIR unset: `~/.claude` (or an explicit `primary: true`). */
 export function isPrimaryProfile(p: RegistryProfile, home = os.homedir()): boolean {
   if (p.primary === true) return true
   if (p.primary === false) return false
-  return path.resolve(expandHome(p.config_dir, home)) === path.join(home, '.claude')
+  return isPrimaryConfigDir(p.config_dir, home)
 }
 
-export const configDirOf = (p: RegistryProfile, home = os.homedir()) => path.resolve(expandHome(p.config_dir, home))
+/** The profile's folder for reading/writing files (resolved; CLAUDE_CONFIG_DIR itself uses the exact string). */
+export const configDirOf = (p: RegistryProfile, home = os.homedir()) => path.resolve(expandConfigDir(p.config_dir, home))
 
 /** `.claude.json` is `~/.claude.json` for the primary and inside the folder for every other profile. */
 export const claudeJsonOf = (p: RegistryProfile, home = os.homedir()) =>
