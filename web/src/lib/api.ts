@@ -497,6 +497,13 @@ export interface SyncSkipped {
   detail?: string
 }
 
+export interface SyncStaleInUse {
+  profile: string
+  name: string
+  from: DeviceInfo
+  lastSeen: string
+}
+
 export interface SyncPreview {
   id: string
   folder: string
@@ -507,6 +514,8 @@ export interface SyncPreview {
   merges: SyncChange[]
   conflicts: SyncConflict[]
   skipped: SyncSkipped[]
+  /** Sessions another device marked in use but hasn't been seen for a day or more: synced as usual. */
+  staleInUse: SyncStaleInUse[]
   errors: { name: string; deviceId: string | null; error: string }[]
   conflictedCopies: string[]
   duplicateDevice: boolean

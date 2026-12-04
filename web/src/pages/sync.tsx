@@ -5,6 +5,7 @@ import {
   ArrowUpFromLine,
   ChevronRight,
   CircleSlash,
+  Clock,
   Cloud,
   Copy,
   FileWarning,
@@ -34,7 +35,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { api, type CleanupPreview, type SyncDevice, type ConflictOption, type SkipReason, type SyncChange, type SyncConflict, type SyncPreview, type SyncSkipped } from '@/lib/api'
+import { api, type CleanupPreview, type SyncDevice, type ConflictOption, type SkipReason, type SyncChange, type SyncConflict, type SyncPreview, type SyncSkipped, type SyncStaleInUse } from '@/lib/api'
 import { formatBytes, formatDate, timeAgo } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -118,6 +119,7 @@ function SyncReady() {
   }
 
   const lastSync = Object.entries(st.lastSync)
+  const stale = staleNotes(preview?.staleInUse ?? [])
   const changes = preview ? preview.uploads.length + preview.downloads.length + preview.updates.length + preview.merges.length + preview.conflicts.length : 0
 
   return (
@@ -196,11 +198,18 @@ function SyncReady() {
             <CardDescription>{changes === 0 ? 'Everything is in sync.' : `${changes} change${changes === 1 ? '' : 's'}. Sync now applies them.`}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-2">
-            {preview.conflicts.length > 0 && <Conflicts items={preview.conflicts} choices={choices} onChoose={(id, v) => setChoices({ ...choices, [id]: v })} />}
+            {preview.staleInUse.length > 0 && (
+              <Warning icon={Clock}>
+                {preview.staleInUse.length === 1 ? 'A session was' : `${preview.staleInUse.length} sessions were`} open on{' '}
+                {[...new Set(preview.staleInUse.map((x) => x.from.name))].join(', ')}, which hasn't been seen for a day or more.{' '}
+                {preview.staleInUse.length === 1 ? 'It syncs' : 'They sync'} as usual; local files are backed up first.
+              </Warning>
+            )}
+            {preview.conflicts.length > 0 && <Conflicts items={preview.conflicts} choices={choices} stale={stale} onChoose={(id, v) => setChoices({ ...choices, [id]: v })} />}
             <Group icon={ArrowUpFromLine} title="Uploads" hint="From this computer to the cloud folder" items={preview.uploads} />
-            <Group icon={ArrowDownToLine} title="Downloads" hint="New here, from your other devices" items={preview.downloads} />
-            <Group icon={RefreshCw} title="Updates" hint="Newer on another device; replaces the copy here (backed up first)" items={preview.updates} />
-            <Group icon={GitMerge} title="Merges" hint="Changed on both sides and combined; sessions that continued on both are kept as two" items={preview.merges} />
+            <Group icon={ArrowDownToLine} title="Downloads" hint="New here, from your other devices" items={preview.downloads} stale={stale} />
+            <Group icon={RefreshCw} title="Updates" hint="Newer on another device; replaces the copy here (backed up first)" items={preview.updates} stale={stale} />
+            <Group icon={GitMerge} title="Merges" hint="Changed on both sides and combined; sessions that continued on both are kept as two" items={preview.merges} stale={stale} />
             <Skipped items={preview.skipped} />
             <Errors items={preview.errors} />
             {Object.keys(preview.settings).length > 0 && (
@@ -519,7 +528,20 @@ const KIND: Record<NonNullable<SyncChange['kind']>, string> = {
   restore: 'restored',
 }
 
-function Group({ icon: Icon, title, hint, items }: { icon: LucideIcon; title: string; hint: string; items: SyncChange[] }) {
+const DAY_MS = 24 * 60 * 60_000
+
+/** "<profile>:<name>" → "was in use on <device> (not seen for N days)", for in-use marks the engine found stale. */
+function staleNotes(items: SyncStaleInUse[]): Map<string, string> {
+  const now = Date.now()
+  return new Map(
+    items.map((x) => {
+      const days = Math.max(1, Math.floor((now - Date.parse(x.lastSeen)) / DAY_MS))
+      return [`${x.profile}:${x.name}`, `was in use on ${x.from.name} (not seen for ${days} day${days === 1 ? '' : 's'})`]
+    }),
+  )
+}
+
+function Group({ icon: Icon, title, hint, items, stale }: { icon: LucideIcon; title: string; hint: string; items: SyncChange[]; stale?: Map<string, string> }) {
   if (!items.length) return null
   const size = items.reduce((n, i) => n + i.size, 0)
   return (
@@ -541,7 +563,10 @@ function Group({ icon: Icon, title, hint, items }: { icon: LucideIcon; title: st
               <NameCell
                 name={i.name}
                 profile={i.profile}
-                extra={[i.from && `from ${i.from.name}`, i.kind && KIND[i.kind], i.forkName && `other copy: ${prettyName(i.forkName)[0]}`].filter(Boolean).join(' · ') || undefined}
+                extra={
+                  [i.from && `from ${i.from.name}`, i.kind && KIND[i.kind], i.forkName && `other copy: ${prettyName(i.forkName)[0]}`, stale?.get(`${i.profile}:${i.name}`)].filter(Boolean).join(' · ') ||
+                  undefined
+                }
               />
               <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{formatBytes(i.size)}</span>
             </li>
@@ -611,7 +636,7 @@ function Errors({ items }: { items: SyncPreview['errors'] }) {
   )
 }
 
-function Conflicts({ items, choices, onChoose }: { items: SyncConflict[]; choices: Record<string, string>; onChoose: (id: string, source: string) => void }) {
+function Conflicts({ items, choices, stale, onChoose }: { items: SyncConflict[]; choices: Record<string, string>; stale: Map<string, string>; onChoose: (id: string, source: string) => void }) {
   return (
     <div className="rounded-lg border border-[color-mix(in_oklch,var(--status-idle)_45%,transparent)]">
       <div className="flex items-center gap-2 px-3 py-2 text-sm">
@@ -628,7 +653,7 @@ function Conflicts({ items, choices, onChoose }: { items: SyncConflict[]; choice
           const texts = c.options.filter((o) => typeof o.text === 'string')
           return (
             <li key={c.id} className="space-y-2 px-3 py-2">
-              <NameCell name={c.name} profile={c.profile} />
+              <NameCell name={c.name} profile={c.profile} extra={stale.get(`${c.profile}:${c.name}`)} />
               <div role="radiogroup" aria-label={`Version of ${c.name}`} className="grid gap-2 sm:grid-cols-2">
                 {c.options.map((o) => (
                   <ConflictChoice key={o.source} option={o} checked={chosen === o.source} onClick={() => onChoose(c.id, o.source)} />

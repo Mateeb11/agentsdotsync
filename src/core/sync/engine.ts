@@ -8,7 +8,7 @@ import path from 'node:path'
 import { cacheDir as defaultCacheDir } from '../index-cache.js'
 import type { Profile } from '../provider.js'
 import { loadSettings, updateSettings } from '../settings.js'
-import { type ApplyResult, type ChangeItem, type ConflictItem, type ProfilePlan, type SkippedItem, applyProfile, previewProfile } from './apply.js'
+import { type ApplyResult, type ChangeItem, type ConflictItem, type ProfilePlan, type SkippedItem, type StaleInUseItem, applyProfile, previewProfile } from './apply.js'
 import { CLEANUP_GRACE_MS, findUnreferenced, removeUnreferenced } from './cleanup.js'
 import type { ScryptOptions } from './crypto.js'
 import { DEVICE_ID_PATTERN, deviceInfo } from './device.js'
@@ -114,6 +114,8 @@ export interface SyncPreview {
   merges: ChangeItem[]
   conflicts: ConflictItem[]
   skipped: SkippedItem[]
+  /** Sessions another device marked in use but hasn't been seen for a day or more: synced normally. */
+  staleInUse: StaleInUseItem[]
   /** Device lists that couldn't be read (retried next time). */
   errors: ListReadError[]
   conflictedCopies: string[]
@@ -263,6 +265,7 @@ export function createSyncEngine(opts: EngineOptions = {}): SyncEngine {
       merges: [],
       conflicts: [],
       skipped: [],
+      staleInUse: [],
       errors: [],
       conflictedCopies: [],
       duplicateDevice: false,
@@ -417,6 +420,7 @@ export function createSyncEngine(opts: EngineOptions = {}): SyncEngine {
         merges: plans.flatMap((p) => p.actions.filter((a) => a.op === 'merge').map((a) => a.item)),
         conflicts: plans.flatMap((p) => p.conflicts.map(({ id, profile, name, options, selected }) => ({ id, profile, name, options, selected }))),
         skipped: plans.flatMap((p) => p.skipped),
+        staleInUse: plans.flatMap((p) => p.staleInUse),
         errors: plans.flatMap((p) => p.lists.errors),
         conflictedCopies: [...new Set([...plans.flatMap((p) => p.lists.conflictedCopies), ...((await storage.conflictedCopies?.()) ?? [])])],
         duplicateDevice: plans.some((p) => p.duplicateDevice),

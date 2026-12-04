@@ -31,7 +31,14 @@ import { APPSTATE_NAME, fromLogical, sessionIdOf, templateHome, untemplateHome, 
 import { type AppStateSubset, type LocalFile, type ScanResult, appStatePath, appStateSubset, keepLocalMcpSecrets, scanProfile, stableStringify, stripMcpSecrets } from './scan.js'
 import { type SyncState, loadState, saveState, stateFile } from './state.js'
 import type { StorageAdapter } from './storage.js'
-import { type TailThrottle, ownTails, removeStaleTails, storeLiveFile } from './tails.js'
+import { blobId } from './crypto.js'
+import { type TailThrottle, decodeTail, ownTails, removeStaleTails, storeLiveFile, tailFileName, tailsPrefix } from './tails.js'
+
+/**
+ * Another device's "in use" marks expire when neither its list nor the session's tail file has changed for this long
+ * (the device was switched off, lost or wiped with a session open): those sessions then sync normally.
+ */
+export const IN_USE_STALE_MS = 24 * 60 * 60_000
 
 export interface ProfileContext {
   storage: StorageAdapter
@@ -83,6 +90,15 @@ export interface ConflictItem {
   selected: string
 }
 
+/** A session another device lists as in use, but that device hasn't been seen for IN_USE_STALE_MS: synced anyway. */
+export interface StaleInUseItem {
+  profile: string
+  name: string
+  from: DeviceInfo
+  /** Last sign of life from that device for this session (its list or the session's tail file). */
+  lastSeen: string
+}
+
 export interface SkippedItem {
   profile: string
   name: string
@@ -114,6 +130,8 @@ export interface ProfilePlan {
   conflicts: PlannedConflict[]
   skipped: SkippedItem[]
   uploads: ChangeItem[]
+  /** Stale "in use" marks ignored this time (only names something happens to). */
+  staleInUse: StaleInUseItem[]
   /** Names left as they are this time (skipped, unresolved): base and seen not advanced. */
   held: Set<string>
   /** Another machine wrote this device's list since our last sync (cloned disk / copied cache). */
@@ -122,13 +140,60 @@ export interface ProfilePlan {
   cache: Map<string, Buffer>
 }
 
-const remoteVersions = (lists: DeviceLists): Map<string, RemoteVersion[]> => {
+/** `${deviceId}\0${name}` → when that device last showed this in-use session, for marks older than IN_USE_STALE_MS. */
+async function staleInUseMarks(storage: StorageAdapter, profile: string, lists: DeviceLists, now: number): Promise<Map<string, number>> {
+  const out = new Map<string, number>()
+  const listAt = (at: string) => {
+    const t = Date.parse(at)
+    return Number.isFinite(t) ? t : 0
+  }
+  const old = lists.lists.filter((l) => l.inUse.length && now - listAt(l.updatedAt) > IN_USE_STALE_MS)
+  if (!old.length) return out
+  // tail files are overwritten while a session is open, without rewriting the list (M7)
+  const tailAt = new Map((await storage.list(tailsPrefix(profile)).catch(() => [])).map((e) => [e.name.slice(e.name.lastIndexOf('/') + 1), e.mtimeMs]))
+  for (const l of old) {
+    for (const name of l.inUse) {
+      const entry = l.files[name]
+      const tail = entry?.kind === 'chunks' && entry.tailFile ? (tailAt.get(`${l.device.id}-${entry.tailFile}`) ?? 0) : 0
+      const seen = Math.max(listAt(l.updatedAt), tail)
+      if (now - seen > IN_USE_STALE_MS) out.set(`${l.device.id}\0${name}`, seen)
+    }
+  }
+  return out
+}
+
+/**
+ * A stale in-use session's unfinished end is in its tail file, not a blob: read it and give the entry an ordinary
+ * tail blob id, with the tail's bytes put in `cache` (where fetchEntry looks first). Left as is when it can't be read.
+ */
+async function resolveStaleTails(ctx: ProfileContext, lists: DeviceLists, stale: Map<string, number>, cache: Map<string, Buffer>): Promise<void> {
+  for (const l of lists.lists) {
+    for (const name of l.inUse) {
+      const entry = l.files[name]
+      if (entry?.kind !== 'chunks' || !entry.tailFile || !stale.has(`${l.device.id}\0${name}`)) continue
+      try {
+        const bytes = await ctx.storage.get(tailFileName(ctx.cloud, l.device.id, entry.tailFile))
+        if (!bytes) continue
+        const { header, tail } = decodeTail(bytes, ctx.key)
+        if (header.name !== name || header.device.id !== l.device.id) continue
+        const tailId = tail.length ? blobId(tail, ctx.key) : undefined
+        if (tailId) cache.set(tailId, tail)
+        const at = Date.parse(header.updatedAt)
+        l.files[name] = { kind: 'chunks', chunks: header.chunks, ...(tailId ? { tail: tailId } : {}), size: header.size, sha256: header.sha256, mtimeMs: Math.max(entry.mtimeMs, Number.isFinite(at) ? at : 0), ...(entry.exec ? { exec: true } : {}) }
+      } catch {
+        // damaged or still downloading: stays not arrived
+      }
+    }
+  }
+}
+
+const remoteVersions = (lists: DeviceLists, stale: Map<string, number>): Map<string, RemoteVersion[]> => {
   const out = new Map<string, RemoteVersion[]>()
   for (const l of lists.lists) {
     const inUse = new Set(l.inUse)
     for (const [name, entry] of Object.entries(l.files)) {
       const arr = out.get(name) ?? []
-      arr.push({ device: l.device, entry, inUse: inUse.has(name) })
+      arr.push({ device: l.device, entry, inUse: inUse.has(name) && !stale.has(`${l.device.id}\0${name}`) })
       out.set(name, arr)
     }
   }
@@ -148,7 +213,10 @@ export async function previewProfile(ctx: ProfileContext): Promise<ProfilePlan> 
   const state = await loadState(file, ctx.device.id)
   const scan = await scanFor(ctx, state)
   const lists = await readDeviceLists(ctx.storage, ctx.cloud, ctx.key, ctx.device.id, { ignore: ctx.ignoreDevices, altKey: ctx.altKey, mapIds: ctx.mapIds })
-  const remotes = remoteVersions(lists)
+  const stale = await staleInUseMarks(ctx.storage, ctx.cloud, lists, ctx.now())
+  const cache = new Map<string, Buffer>()
+  if (stale.size) await resolveStaleTails(ctx, lists, stale, cache)
+  const remotes = remoteVersions(lists, stale)
   const plan: ProfilePlan = {
     ctx,
     scan,
@@ -158,9 +226,10 @@ export async function previewProfile(ctx: ProfileContext): Promise<ProfilePlan> 
     conflicts: [],
     skipped: [],
     uploads: [],
+    staleInUse: [],
     held: new Set(),
     duplicateDevice: !!(lists.own && state.lastListSha && sha256(lists.own) !== state.lastListSha),
-    cache: new Map(),
+    cache,
   }
   const P = ctx.cloud
   const claimed = new Set<string>() // rels a planned write already targets
@@ -307,6 +376,16 @@ export async function previewProfile(ctx: ProfileContext): Promise<ProfilePlan> 
       if (entryBlobIds(bytes, ctx.key, f.chunked, ctx.chunkSize ?? CHUNK_SIZE).every((id) => known.has(id))) continue
     }
     plan.uploads.push({ profile: P, name: f.name, size: f.size })
+  }
+
+  if (stale.size) {
+    const touched = new Set([...plan.actions.map((a) => a.item.name), ...plan.conflicts.map((c) => c.name), ...plan.skipped.map((s) => s.name)])
+    for (const l of lists.lists) {
+      for (const name of l.inUse) {
+        const seen = stale.get(`${l.device.id}\0${name}`)
+        if (seen !== undefined && touched.has(name)) plan.staleInUse.push({ profile: P, name, from: l.device, lastSeen: new Date(seen).toISOString() })
+      }
+    }
   }
   return plan
 }
