@@ -28,7 +28,18 @@ export interface Registry {
 /** What exists on disk / in the shell, independent of the registry. */
 export interface DetectedSetup {
   folders: { path: string; hasLogin: boolean | null; hasClaudeJson: boolean; sessions: number; sizeBytes: number; lastUsed: number | null; ignored: boolean }[]
-  rcDefinitions: { file: string; line: number; kind: 'alias' | 'function' | 'skill-block' | 'path-line'; name: string; text: string; configDir: string | null; env: Record<string, string>; flags: string[] }[]
+  rcDefinitions: {
+    file: string
+    line: number
+    kind: 'alias' | 'function' | 'skill-block' | 'path-line' | 'export' // 'export': a top-level CLAUDE_CONFIG_DIR export
+    name: string
+    text: string
+    configDir: string | null
+    env: Record<string, string>
+    flags: string[]
+    endLine?: number // last line of a multi-line function (= line for one-liners)
+    problems?: string[] // why it can't be adopted as-is (other variables, command substitution, quoted ~)
+  }[]
   pathCommands: { name: string; path: string; managedByApp: boolean }[] // claude-* commands found on PATH
   realClaude: string | null // resolved path of the real `claude`
   os: OS
@@ -51,8 +62,8 @@ export type Action =
   | { kind: 'merge-into-shared'; item: ShareItem; from: string; into: string; entries: string[] } // items only in the profile
   | { kind: 'write-file'; path: string; content: string; mode?: number; reason: string } // shims, seeded settings.json, registry
   | { kind: 'edit-json'; path: string; pointer: string; before: unknown; after: unknown; reason: string } // settings.json / .claude.json MCP part
-  | { kind: 'comment-rc-lines'; file: string; lines: number[]; text: string[] } // adopt: old alias lines commented out
-  | { kind: 'path-entry'; os: OS; dir: string; how: 'rc-line' | 'user-path' | 'already' }
+  | { kind: 'comment-rc-lines'; file: string; lines: number[]; text: string[]; note?: string } // adopt: old alias lines commented out; note e.g. "replaced by ~/.local/bin/claude-work"
+  | { kind: 'path-entry'; os: OS; dir: string; how: 'rc-line' | 'user-path' | 'already'; file?: string; line?: string } // rc-line: file + exact line appended
   | { kind: 'copy-session'; from: string; to: string; move: boolean }
   | { kind: 'remove-file'; path: string; reason: string } // only files the app created (shims), e.g. on undo/remove
 
