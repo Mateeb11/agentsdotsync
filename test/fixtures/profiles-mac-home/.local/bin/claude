@@ -1,0 +1,3 @@
+#!/bin/sh
+# fake real claude for tests
+echo "claude $*"

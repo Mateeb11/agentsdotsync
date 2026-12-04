@@ -7,6 +7,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import type { Profile } from '../../provider.js'
+import { expandConfigDir } from '../../profiles/paths.js'
 
 interface RegistryProfile {
   name: string
@@ -14,7 +15,7 @@ interface RegistryProfile {
 }
 
 function expandHome(p: string, home: string): string {
-  return p === '~' ? home : p.startsWith('~/') ? path.join(home, p.slice(2)) : p
+  return expandConfigDir(p, home) // ~ and $HOME/${HOME}, as the launcher expands them
 }
 
 function isDir(p: string): boolean {

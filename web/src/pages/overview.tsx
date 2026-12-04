@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, CircleDollarSign, ClipboardList, FolderX, HardDrive, MessagesSquare, MonitorDot, ServerCog, Sparkles, Unlink, HelpCircle, Clock, Undo2, X } from 'lucide-react'
+import { AlertTriangle, CircleDollarSign, ClipboardList, FolderX, HardDrive, MessagesSquare, MonitorDot, ServerCog, Sparkles, Unlink, HelpCircle, Clock, Undo2, UserCog, X } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { LiveBadge } from '@/components/status-badges'
@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils'
 import { useSetting } from '@/lib/settings'
 import { sessionPath, useSessions } from '@/pages/sessions'
 import { Limits } from '@/pages/usage'
+import { useProfileAttention } from '@/lib/profiles'
 
 const DAY = 24 * 60 * 60 * 1000
 const DEFAULT_CLEANUP_DAYS = 30
@@ -44,6 +45,7 @@ export function OverviewPage() {
   const config = useQuery({ queryKey: ['config', provider, id], queryFn: () => api.config(provider, id), enabled })
   const appState = useQuery({ queryKey: ['appstate', provider, id], queryFn: () => api.appState(provider, id), enabled })
   const usage = useQuery({ queryKey: ['usage', provider, id], queryFn: () => api.usage(provider, id), enabled, refetchInterval: 60_000 })
+  const profileHealth = useProfileAttention()
 
   const groups = (sessions.data ?? []).filter((g) => g.sessions.length)
   const allSessions = groups.flatMap((g) => g.sessions).sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0))
@@ -102,6 +104,16 @@ export function OverviewPage() {
       icon: <HelpCircle className="size-4" />,
       text: `${unknownFiles} item${unknownFiles === 1 ? '' : 's'} in the profile folder ${unknownFiles === 1 ? "isn't" : "aren't"} recognized yet.`,
       to: '/explorer',
+    })
+
+  for (const h of (profileHealth.data?.health ?? []).filter((x) => x.level !== 'ok'))
+    warnings.push({ id: `profile:${h.profile ?? '-'}:${h.code}:${h.message}`, icon: <UserCog className="size-4" />, text: `${h.profile ? `Profile ${h.profile}: ` : 'Profiles: '}${h.message}`, to: '/profiles' })
+  if (profileHealth.data?.adoptable)
+    warnings.push({
+      id: `profiles-adoptable:${profileHealth.data.adoptable}`,
+      icon: <UserCog className="size-4" />,
+      text: `${profileHealth.data.adoptable} hand-written Claude launcher${profileHealth.data.adoptable === 1 ? '' : 's'} in your shell can be managed on the Profiles page.`,
+      to: '/profiles',
     })
 
   const shownWarnings = warnings.filter((w) => !dismissed.includes(w.id))

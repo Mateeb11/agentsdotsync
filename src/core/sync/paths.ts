@@ -30,10 +30,18 @@ export function templateHome(p: string, home: string): string {
   return q
 }
 
-/** Reverse of templateHome for this machine. */
+/** A Windows-style absolute path (`C:\…`, `C:/…`, `\\server\share`). */
+export const isWindowsPath = (p: string) => /^[A-Za-z]:[\\/]/.test(p) || p.startsWith('\\\\')
+
+/**
+ * Reverse of templateHome: the local path on the machine whose home is `home`. Logical names always use "/";
+ * the result uses the separators of that home (Windows-style home → "\", otherwise "/"), not of the process,
+ * so a name written on macOS lands as `C:\Users\b\…` on Windows and `/home/b/…` on Linux.
+ */
 export function untemplateHome(p: string, home: string): string {
-  if (p === '$HOME' || p.startsWith('$HOME/')) return path.join(home, ...p.slice(5).split('/').filter(Boolean))
-  return path.sep === '/' ? p : p.replace(/\//g, path.sep)
+  const win = isWindowsPath(home)
+  if (p === '$HOME' || p.startsWith('$HOME/')) return (win ? path.win32 : path.posix).join(home, ...p.slice(5).split('/').filter(Boolean))
+  return win ? p.replace(/\//g, '\\') : p
 }
 
 /** A relative path we are willing to write inside a profile folder: no "..", not absolute, synced category. */

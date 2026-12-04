@@ -228,7 +228,8 @@ describe('sync end to end (encrypted)', () => {
     expect(readFileSync(path.join(c, 'skills', 'linked', 'SKILL.md'), 'utf8')).toContain('Linked skill')
     expect(lstatSync(path.join(c, 'skills', 'linked')).isSymbolicLink()).toBe(false) // stored as files
     expect(readFileSync(path.join(c, 'settings.json'), 'utf8')).toContain('"model":"opus"')
-    expect(statSync(path.join(c, 'statusline.sh')).mode & 0o111).toBeTruthy()
+    // Windows has no execute bit (Node reports 0o666 for every file), so only check it elsewhere
+    if (process.platform !== 'win32') expect(statSync(path.join(c, 'statusline.sh')).mode & 0o111).toBeTruthy()
     expect(existsSync(path.join(c, 'plugins', 'cache'))).toBe(false)
     expect(B.settings.current().ui.theme).toBe('dark')
 

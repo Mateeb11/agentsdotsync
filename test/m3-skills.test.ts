@@ -35,7 +35,8 @@ describe('skills', () => {
   it('shows linked folders with their contents and size in the explorer', async () => {
     const entries = await json('/api/claude/default/tree?path=skills')
     const linked = entries.find((e: { name: string }) => e.name === 'linked')
-    expect(linked).toMatchObject({ isDir: true, isSymlink: true, linkTarget: '../../shared-skills/linked' })
+    // linkTarget is the link as the OS reports it: Windows (git core.symlinks) gives back \ separators
+    expect(linked).toMatchObject({ isDir: true, isSymlink: true, linkTarget: path.normalize('../../shared-skills/linked') })
     expect(linked.size).toBeGreaterThan(0)
     expect((await json('/api/claude/default/tree?path=skills/linked')).map((e: { name: string }) => e.name)).toEqual(['SKILL.md'])
   })

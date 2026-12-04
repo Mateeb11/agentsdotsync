@@ -93,8 +93,7 @@ describe.each(adapters)('StorageAdapter contract: %s', (_kind, make) => {
     let done = false
     const writes = (async () => {
       for (let i = 0; i < 3; i++) await s.replace('t/big', i % 2 ? bytes('small') : big)
-      done = true
-    })()
+    })().finally(() => (done = true)) // a failed write ends the loop and fails the test below, instead of hanging
     while (!done) {
       const b = await s.get('t/big')
       if (b) seen.add(b.length)
@@ -102,7 +101,7 @@ describe.each(adapters)('StorageAdapter contract: %s', (_kind, make) => {
     }
     await writes
     for (const n of seen) expect([5, big.length]).toContain(n)
-  })
+  }, 30_000) // Windows: a replace can wait for the reader to let go of the file (see renameOver)
 
   it('tells watchers about changes', async () => {
     const s = make()

@@ -7,6 +7,12 @@ import { daemonCommand, syncCommand } from './commands.js'
 import { loadSettings, settingsFile } from './core/settings.js'
 import { startServer } from './server/app.js'
 
+// `adsync run <profile> [claude args…]` passes everything after the profile to claude, so it's routed before parseArgs.
+if (process.argv[2] === 'run') {
+  const { adsMain } = await import('./core/profiles/cli.js')
+  process.exit(await adsMain(process.argv.slice(3)))
+}
+
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
@@ -17,6 +23,8 @@ const { values, positionals } = parseArgs({
     preview: { type: 'boolean', default: false },
     'dry-run': { type: 'boolean', default: false },
     json: { type: 'boolean', default: false },
+    yes: { type: 'boolean', short: 'y', default: false },
+    ignore: { type: 'string', multiple: true },
     help: { type: 'boolean', short: 'h', default: false },
   },
 })
@@ -36,6 +44,16 @@ Usage: agentsdotsync [options]            Start the local UI (short: adsync)
        adsync daemon uninstall           Stop it and remove it
        adsync daemon status [--json]     Installed? Running? Last run, what needs you, log
 
+Profiles (several Claude Code accounts side by side):
+       ads <profile> [claude args…]      Start claude as that profile (ads work --check: show, start nothing)
+       adsync run <profile> [args…]      Same as ads
+       adsync profile list [--json]      Profiles, folders, launchers that can be adopted, health
+       adsync profile check [<profile>]  Health check (+ launch spec and login presence for one profile)
+       adsync profile adopt [<command>…] [--dry-run] [--yes] [--ignore <folder>]
+                                         Manage a hand-written alias here (old lines commented out, not deleted)
+       adsync profile add | edit <profile> | remove <profile> [--dry-run] [--yes]
+       adsync profile undo               Undo the last profile change
+
 Options:
   --port <n>        Port on 127.0.0.1 (default from settings, else 4417)
   --profile <dir>   Use this folder instead of detected profiles (repeatable)
@@ -47,6 +65,9 @@ Options:
 // exitCode rather than process.exit(), so piped output is flushed first
 if (command === 'sync') {
   process.exitCode = await syncCommand({ preview: values.preview, profileDirs: values.profile, json: values.json })
+} else if (command === 'profile' || command === 'profiles') {
+  const { profileCommand } = await import('./core/profiles/cli.js')
+  process.exitCode = await profileCommand(sub, positionals.slice(2), { dryRun: values['dry-run'], yes: values.yes, json: values.json, ignore: values.ignore })
 } else if (command === 'daemon') {
   process.exitCode = await daemonCommand(sub, { dryRun: values['dry-run'], json: values.json })
 } else if (command) {

@@ -20,6 +20,8 @@ import { ExplorerPage } from '@/pages/explorer'
 import { HistoryPage } from '@/pages/history'
 import { OverviewPage } from '@/pages/overview'
 import { PlansPage } from '@/pages/plans'
+import { ProfileWizardPage } from '@/pages/profile-wizard'
+import { ProfilesPage } from '@/pages/profiles'
 import { SessionPage } from '@/pages/session'
 import { SessionsPage } from '@/pages/sessions'
 import { SettingsPage } from '@/pages/settings'
@@ -96,6 +98,9 @@ function Pages() {
       <Route path="/sessions/:dir/:id/agents/:agentId" element={<AgentPage />} />
       <Route path="/sync" element={<SyncPage />} />
       <Route path="/agents" element={<AgentsPage />} />
+      <Route path="/profiles" element={<ProfilesPage />} />
+      <Route path="/profiles/new" element={<ProfileWizardPage />} />
+      <Route path="/profiles/:name/edit" element={<ProfileWizardPage />} />
       <Route path="/skills" element={<SkillsPage />} />
       <Route path="/plans" element={<PlansPage />} />
       <Route path="/config" element={<ConfigPage />} />

@@ -154,7 +154,7 @@ export class FolderStorage implements StorageAdapter {
     const file = await this.prepareWrite(name)
     const tmp = await this.writeTemp(file, bytes)
     try {
-      await rename(tmp, file)
+      await renameOver(tmp, file)
     } catch (e) {
       await rm(tmp, { force: true })
       throw e
@@ -285,3 +285,17 @@ async function exists(p: string) {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+// Windows refuses to rename over a file another process (a reader, the sync app, an antivirus scan) has open
+// at that moment: EPERM / EACCES / EBUSY. The lock is brief, so retry with backoff (about 10 s in all).
+const RENAME_LOCKED = new Set(['EPERM', 'EACCES', 'EBUSY'])
+async function renameOver(from: string, to: string) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await rename(from, to)
+    } catch (e) {
+      if (process.platform !== 'win32' || !RENAME_LOCKED.has(code(e) ?? '') || attempt >= 20) throw e
+      await sleep(Math.min(10 * 2 ** attempt, 1000))
+    }
+  }
+}
