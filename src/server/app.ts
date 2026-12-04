@@ -1,4 +1,5 @@
-// Thin HTTP layer over core/. Agent folders are read-only here, except for "Sync now" (cloud-routes.ts), which writes
+// Thin HTTP layer over core/. Agent folders are read-only here, except for "Sync now" (cloud-routes.ts) and profile
+// changes (profiles-routes.ts, always previewed first, backed up, undoable). "Sync now" writes
 // only after a preview, backs up every file it changes and never deletes anything. The settings routes only write
 // AgentsDotSync's own settings file.
 
@@ -24,6 +25,8 @@ import { detectCloudFolders } from '../core/sync/folders.js'
 import { ROOT_NAME } from '../core/sync/folder-storage.js'
 import { registerCloudRoutes, type SyncOptions } from './cloud-routes.js'
 import { registerDaemonRoutes } from './daemon-routes.js'
+import { registerProfilesRoutes } from './profiles-routes.js'
+import type { ProfilesEnv } from '../core/profiles/paths.js'
 import type { DaemonEnv } from '../core/sync/daemon-install.js'
 import { DEFAULTS, DETECTED_FOLDER_ONLY, FILE_ONLY, forgetSettings, loadSettings, MACHINE_ONLY, resetSettings, settingsFile, SettingsError, updateSettings, type Settings } from '../core/settings.js'
 
@@ -44,6 +47,8 @@ export interface ServerOptions {
   sync?: SyncOptions
   /** Background sync service paths and command runner; replaced in tests so launchd / systemd are never touched. */
   daemon?: Partial<DaemonEnv>
+  /** Profiles (Phase 3): fake home, PATH, exec and cache folder for tests and dev; the real machine when omitted. */
+  profiles?: Partial<ProfilesEnv>
 }
 
 // Cookies are shared by every port on a host, so each port gets its own name (two instances can run side by side).
@@ -90,6 +95,9 @@ export function createApp(opts: ServerOptions & { key: string }) {
     configureSecretFiles(settings.privacy.secretFilePatterns)
     await next()
   })
+
+  // Profiles (Phase 3) before the generic /api/:provider/:profile/… routes, so e.g. /api/profiles/check/open isn't taken.
+  registerProfilesRoutes(app, { settings: () => settings, env: opts.profiles, runner: opts.runner })
 
   /** Detected profiles plus extra folders from settings, with the user's names; hidden ones only when asked. */
   async function profilesFor(provider: Provider, includeHidden = true): Promise<Profile[]> {

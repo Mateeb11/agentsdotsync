@@ -39,6 +39,9 @@ const HAIKU_5_5_SMALL = p(0.1, 0.125, 0.2, 0.01, 0.5)
 const HAIKU_5_5_LARGE = p(0.5, 0.625, 1, 0.05, 2.5)
 const HAIKU_5_5_LIMIT = 100_000
 
+/** Model ids with a known price, newest families first (suggestions for pinned models). */
+export const PRICED_MODELS: string[] = [...Object.keys(PRICES), 'claude-haiku-5-5']
+
 /** "claude-opus-4-5-20251101", "claude-opus-4-5@20251101", "us.anthropic.claude-haiku-4-5", "claude-opus-5-5[1m]" → base id */
 export function baseModel(model: string): string {
   return model
