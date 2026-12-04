@@ -44,6 +44,17 @@ describe('detectCloudFolders', () => {
       ['onedrive', onedrive],
       ['onedrive-acme-corp', work],
     ])
+    // Windows only: Google Drive mirroring to ~\My Drive, iCloud for Windows
+    const mirror = dir(h, 'My Drive')
+    const icloud = dir(h, 'iCloudDrive')
+    expect(detectCloudFolders(h, { platform: 'linux' }).map((f) => f.path)).not.toContain(mirror)
+    expect(detectCloudFolders(h, { platform: 'win32' }).map((f) => [f.id, f.path])).toEqual([
+      ['dropbox', dropbox],
+      ['onedrive', onedrive],
+      ['onedrive-acme-corp', work],
+      ['google-drive', mirror],
+      ['icloud', icloud],
+    ])
     // ~/Dropbox as a link to the File Provider folder is the same folder
     const h2 = home()
     const real = dir(h2, 'Library/CloudStorage/Dropbox')

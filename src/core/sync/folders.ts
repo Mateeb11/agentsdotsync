@@ -60,7 +60,12 @@ export function detectCloudFolders(home = os.homedir(), opts: DetectOptions = {}
     if (name.startsWith('OneDrive - ')) found.push({ kind: 'onedrive', path: path.join(home, name), account: name.slice('OneDrive - '.length) })
     else if (name.startsWith('Dropbox (') && name.endsWith(')')) found.push({ kind: 'dropbox', path: path.join(home, name), account: name.slice(9, -1) })
   }
-  if (platform === 'win32') for (const letter of 'GDEFHIJKLMNOPQRSTUVWXYZ') found.push({ kind: 'google-drive', path: `${letter}:\\My Drive` })
+  if (platform === 'win32') {
+    // Google Drive for desktop: a drive letter (streaming, default G:) or ~\My Drive (mirroring); iCloud for Windows
+    for (const letter of 'GDEFHIJKLMNOPQRSTUVWXYZ') found.push({ kind: 'google-drive', path: `${letter}:\\My Drive` })
+    found.push({ kind: 'google-drive', path: path.join(home, 'My Drive') })
+    found.push({ kind: 'icloud', path: path.join(home, 'iCloudDrive') })
+  }
 
   const seen = new Set<string>()
   const ids = new Set<string>()
