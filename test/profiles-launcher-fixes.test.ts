@@ -108,3 +108,22 @@ describe.skipIf(IS_WIN)('pre-launch steps (sh)', () => {
     expect(stepCommand('C:\\Jo Doe\\s.cmd', ['a b'], 'win32')).toEqual({ cmd: '"C:\\Jo Doe\\s.cmd" "a b"', args: [], shell: true })
   })
 })
+
+describe('Windows user PATH (raw registry value)', () => {
+  it('appends once, keeps %VAR% entries and empty segments as they were, writes REG_EXPAND_SZ', async () => {
+    const { appendUserPath } = await import('../src/core/profiles/shims.js')
+    let value = '%JAVA_HOME%\\bin;;C:\\tools'
+    const scripts: string[] = []
+    const exec = async (_cmd: string, args: string[]) => {
+      const s = args[args.length - 1]!
+      scripts.push(s)
+      const m = s.match(/SetValue\('Path', '((?:[^']|'')*)', \[Microsoft\.Win32\.RegistryValueKind\]::ExpandString\)/)
+      if (m) value = m[1]!.replace(/''/g, "'")
+      return { code: 0, stdout: m ? '' : value, stderr: '' }
+    }
+    expect(await appendUserPath('C:\\Users\\m\\AppData\\Local\\agentsdotsync\\bin', { exec })).toBe('%JAVA_HOME%\\bin;;C:\\tools')
+    expect(value).toBe('%JAVA_HOME%\\bin;;C:\\tools;C:\\Users\\m\\AppData\\Local\\agentsdotsync\\bin')
+    expect(scripts[0]).toContain('DoNotExpandEnvironmentNames')
+    expect(await appendUserPath('c:\\users\\m\\appdata\\local\\agentsdotsync\\bin\\', { exec })).toBeNull()
+  })
+})

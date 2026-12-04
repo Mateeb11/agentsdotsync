@@ -40,9 +40,10 @@ export function fakeMachine(home: string, opts: { pathDirs?: string[]; os?: Prof
     if (cmd === 'security') return { code: keychain.has(args[args.indexOf('-s') + 1]) ? 0 : 44, stdout: '', stderr: '' }
     if (cmd === 'powershell.exe') {
       const script = args[args.length - 1]
-      const m = script.match(/SetEnvironmentVariable\('Path', '((?:[^']|'')*)', 'User'\)/)
+      // writeUserPath sets HKCU\Environment\Path through the registry (REG_EXPAND_SZ); readUserPath reads it raw
+      const m = script.match(/SetValue\('Path', '((?:[^']|'')*)', \[Microsoft\.Win32\.RegistryValueKind\]::ExpandString\)/)
       if (m) userPath.value = m[1].replace(/''/g, "'")
-      return { code: 0, stdout: m ? '' : userPath.value + '\n', stderr: '' }
+      return { code: 0, stdout: m ? '' : userPath.value, stderr: '' }
     }
     return { code: 127, stdout: '', stderr: 'not faked' }
   }
