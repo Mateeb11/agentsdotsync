@@ -802,7 +802,10 @@ export function registerProfilesRoutes(app: Hono, ctx: ProfilesRouteContext) {
         }
       }
       if (!target || !existsSync(target)) throw new HttpError(404, 'Nothing to open there.')
-      await openIn(str(b.app) ?? '', target, ctx.runner, ctx.settings().openIn)
+      // An app this OS doesn't have, read-only mode or a failed launch is the caller's problem (400), like /api/open.
+      await openIn(str(b.app) ?? '', target, ctx.runner, ctx.settings().openIn).catch((err: unknown) => {
+        throw new HttpError(400, err instanceof Error ? err.message : String(err))
+      })
       return c.json({ ok: true })
     } catch (err) {
       return fail(c, err)

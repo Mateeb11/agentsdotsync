@@ -140,6 +140,12 @@ describe('paths', () => {
     expect(fromLogical(name, '/home/b')).toBe('projects/-home-b-Code-app/s.jsonl')
     expect(toLogical('projects/-x/memory/M.md', '/Users/a', new Map())).toBe('projectdir:-x//memory/M.md')
     expect(fromLogical('projectdir:-x//memory/M.md', '/home/b')).toBe('projects/-x/memory/M.md')
+    // the same name on a Windows machine: local separators come from that home, not from the OS running this
+    expect(untemplateHome('$HOME/Code/app', 'C:\\Users\\b')).toBe('C:\\Users\\b\\Code\\app')
+    expect(fromLogical(name, 'C:\\Users\\b')).toBe('projects/C--Users-b-Code-app/s.jsonl')
+    expect(templateHome('C:\\Users\\b\\Code\\app', 'C:\\Users\\b')).toBe('$HOME/Code/app')
+    expect(untemplateHome('D:/work/x', 'C:\\Users\\b')).toBe('D:\\work\\x')
+    expect(untemplateHome('/opt/x', '/home/b')).toBe('/opt/x')
   })
 
   it('refuses names that would write outside the profile or into secret / machine files', () => {

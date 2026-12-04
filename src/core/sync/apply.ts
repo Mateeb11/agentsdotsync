@@ -483,8 +483,20 @@ async function localSha(file: string): Promise<string | null> {
   return b ? sha256(b) : null
 }
 
+/**
+ * The key in .claude.json `projects` for a $HOME project path. The local path, unless the file already has a key
+ * for the same folder spelled differently (on Windows Claude Code may write `C:/Users/…` where the local path is
+ * `C:\Users\…`): then that key, so the entry is updated instead of duplicated.
+ */
+function projectKey(obj: Record<string, unknown>, templated: string, home: string): string {
+  const local = untemplateHome(templated, home)
+  const projects = obj.projects
+  if (!projects || typeof projects !== 'object' || Array.isArray(projects) || local in projects) return local
+  return Object.keys(projects).find((k) => templateHome(k, home) === templated) ?? local
+}
+
 function getPath(obj: Record<string, unknown>, keyPath: string[], home: string): unknown {
-  const parts = keyPath[0] === 'projects' ? ['projects', untemplateHome(keyPath[1]!, home), ...keyPath.slice(2)] : keyPath
+  const parts = keyPath[0] === 'projects' ? ['projects', projectKey(obj, keyPath[1]!, home), ...keyPath.slice(2)] : keyPath
   let cur: unknown = obj
   for (const k of parts) {
     if (!cur || typeof cur !== 'object' || Array.isArray(cur)) return undefined
@@ -496,7 +508,7 @@ function getPath(obj: Record<string, unknown>, keyPath: string[], home: string):
 function setPath(obj: Record<string, unknown>, keyPath: string[], value: unknown, home: string) {
   // ['mcpServers', name] | ['projects', $HOME path, 'mcpServers', name] | ['projects', $HOME path, 'allowedTools']
   let cur = obj
-  const parts = keyPath[0] === 'projects' ? ['projects', untemplateHome(keyPath[1]!, home), ...keyPath.slice(2)] : keyPath
+  const parts = keyPath[0] === 'projects' ? ['projects', projectKey(obj, keyPath[1]!, home), ...keyPath.slice(2)] : keyPath
   for (let i = 0; i < parts.length - 1; i++) {
     const k = parts[i]!
     const next = cur[k]
