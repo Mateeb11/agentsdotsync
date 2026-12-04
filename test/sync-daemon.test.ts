@@ -163,7 +163,8 @@ describe('service files', () => {
   })
 })
 
-describe('one daemon run', () => {
+// Each run derives keys with scrypt (setup + unlock); on slow CI runners (Windows) that alone can pass 5 s.
+describe('one daemon run', { timeout: 30_000 }, () => {
   const storage = new MemoryStorage()
   const A = device('a', 'aaaaaaaaaa', storage, makeHomeA)
   const B = device('b', 'bbbbbbbbbb', storage, makeHomeB)

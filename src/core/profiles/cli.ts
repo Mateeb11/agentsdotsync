@@ -10,7 +10,7 @@ import { doctor } from './doctor.js'
 import { buildLaunch, checkLaunch, exitLike, formatSpec, ProfileNotFoundError, runLaunch } from './launcher.js'
 import { displayPath, isPrimaryConfigDir, profilesEnv, type ProfilesEnv } from './paths.js'
 import { planRegistry } from './plan.js'
-import { accountOf, findProfile, KNOWN_ENV_KEYS, modelsOf, readRegistry, SHARE_ITEMS, suggestCommand, suggestFolder, validateCommandName, validateProfileName } from './registry.js'
+import { accountOf, findProfile, modelsOf, readRegistry, SHARE_ITEMS, suggestCommand, suggestFolder, validateCommandName, validateProfileName, WIZARD_ENV_KEYS } from './registry.js'
 import type { AccountType, Action, ChangeSet, Registry, RegistryProfile, ShareItem } from './types.js'
 
 export interface CliIO {
@@ -156,6 +156,10 @@ export async function adsMain(argv: string[], opts: { env?: ProfilesEnv; io?: Cl
   if (!spec.claude) {
     io.err(spec.problems.join('; '))
     return 127
+  }
+  if (spec.unexpandable) {
+    io.err(spec.problems.join('; '))
+    return 1
   }
   const res = await runLaunch(spec, { registry: r.registry, env: e, baseEnv: e.env })
   if (opts.io) return res.code ?? 1
@@ -311,13 +315,20 @@ async function askProfile(reg: Registry, current: RegistryProfile | null, e: Pro
   }
   const name = current?.name ?? (await ask('Profile name', '', (v) => validateProfileName(v, reg)))
   const existing = await existingCommandNames(e)
-  const command = await ask('Command', current?.command || suggestCommand(name), (v) => validateCommandName(v, { registry: reg, current: current?.name, existing, replacing: current?.command ? [current.command] : [] }))
+  // The primary is started with plain `claude`; it gets a command only when one is typed ("-" = none).
+  const isPrimary = !!current && isPrimaryConfigDir(current.config_dir, e.home, e.os)
+  const cmdAnswer = await ask(
+    isPrimary ? 'Command (plain claude always works; "-" for none)' : 'Command',
+    isPrimary ? current!.command || '-' : current?.command || suggestCommand(name),
+    (v) => (isPrimary && v === '-' ? null : validateCommandName(v, { registry: reg, current: current?.name, existing, replacing: current?.command ? [current.command] : [] })),
+  )
+  const command = cmdAnswer === '-' ? '' : cmdAnswer
   const config_dir = current ? current.config_dir : await ask('Folder', suggestFolder(name), (v) => (isPrimaryConfigDir(v, e.home, e.os) ? '~/.claude is the primary; pick another folder' : reg.profiles.some((p) => p.config_dir === v) ? 'Another profile uses this folder' : null))
   if (current && current.config_dir) io.out(`  Folder stays ${current.config_dir} (moving it would lose its login and history).`)
   const types: AccountType[] = ['claude-ai', 'api-key', 'vertex', 'bedrock']
   const type = (await ask(`Account (${types.join(' / ')})`, current ? accountOf(current).type : 'claude-ai', (v) => (types.includes(v as AccountType) ? null : `one of ${types.join(', ')}`))) as AccountType
-  // Keep env the wizard doesn't ask about; account and model keys come from the answers below.
-  const env: Record<string, string> = Object.fromEntries(Object.entries(current?.env ?? {}).filter(([k]) => !KNOWN_ENV_KEYS.includes(k)))
+  // Keep env the questions don't cover (e.g. ANTHROPIC_MODEL); account and pinned-model keys come from the answers.
+  const env: Record<string, string> = Object.fromEntries(Object.entries(current?.env ?? {}).filter(([k]) => !WIZARD_ENV_KEYS.includes(k)))
   if (type === 'vertex') {
     env.CLAUDE_CODE_USE_VERTEX = '1'
     env.ANTHROPIC_VERTEX_PROJECT_ID = await ask('GCP project id', current?.env.ANTHROPIC_VERTEX_PROJECT_ID ?? '', (v) => (v ? null : 'required'))
@@ -325,8 +336,8 @@ async function askProfile(reg: Registry, current: RegistryProfile | null, e: Pro
   } else if (type === 'bedrock') {
     env.CLAUDE_CODE_USE_BEDROCK = '1'
     env.AWS_REGION = await ask('AWS region', current?.env.AWS_REGION ?? 'us-east-1')
-    const prof = await ask('AWS profile (optional)', current?.env.AWS_PROFILE ?? '')
-    if (prof) env.AWS_PROFILE = prof
+    const prof = await ask('AWS profile (optional, "-" for none)', current?.env.AWS_PROFILE ?? '')
+    if (prof && prof !== '-') env.AWS_PROFILE = prof
   }
   for (const [label, key] of [['Opus', 'ANTHROPIC_DEFAULT_OPUS_MODEL'], ['Sonnet', 'ANTHROPIC_DEFAULT_SONNET_MODEL'], ['Haiku', 'ANTHROPIC_DEFAULT_HAIKU_MODEL']] as const) {
     const v = await ask(`Pinned ${label} model (optional, "-" for none)`, current?.env[key] ?? '')
@@ -336,5 +347,6 @@ async function askProfile(reg: Registry, current: RegistryProfile | null, e: Pro
   const sharedNow = (reg.shared ?? []).join(',')
   const shared = await ask(`Share with the primary (comma list of ${SHARE_ITEMS.join(', ')}; applies to all profiles)`, sharedNow || '-', (v) => (v === '-' || v.split(',').every((s) => SHARE_ITEMS.includes(s.trim() as ShareItem)) ? null : 'unknown item'))
   reg.shared = shared === '-' ? [] : (shared.split(',').map((s) => s.trim()) as ShareItem[])
-  return { ...(current ?? {}), name, command, config_dir, skip_permissions: skip, env }
+  const account = { type, ...(type === 'vertex' ? { project: env.ANTHROPIC_VERTEX_PROJECT_ID, region: env.CLOUD_ML_REGION } : {}), ...(type === 'bedrock' ? { region: env.AWS_REGION, ...(env.AWS_PROFILE ? { awsProfile: env.AWS_PROFILE } : {}) } : {}) }
+  return { ...(current ?? {}), name, command, config_dir, skip_permissions: skip, env, account }
 }

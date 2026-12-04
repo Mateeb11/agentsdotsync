@@ -279,7 +279,7 @@ export const profilesApi = {
   validateCommand: (name: string, profile?: string, replacing?: string[]) =>
     call<{ ok: boolean; reason: string | null; suggestion: string | null }>('/api/profiles/validate-command', { name, profile, replacing }),
   validateFolder: (folder: string) =>
-    call<{ folder: string; value: string; absolute: boolean; primary: boolean; usedBy: string | null; exists: boolean; hasLogin: boolean | null; hasSettings: boolean }>(
+    call<{ folder: string; value: string; absolute: boolean; primary: boolean; usedBy: string | null; problem: string | null; exists: boolean; hasLogin: boolean | null; hasSettings: boolean }>(
       '/api/profiles/validate-folder',
       { folder },
     ),

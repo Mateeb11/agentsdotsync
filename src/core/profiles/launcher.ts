@@ -5,13 +5,14 @@
 // with the terminal attached and passes through its exit code and signals.
 
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import path from 'node:path'
 import { constants } from 'node:os'
 import { loginPresence, resolveRealClaude } from './detect.js'
-import { isRunnable, runBeforeStart, splitRun, stepsFor, type StepsResult } from './before-start.js'
+import { resolveProgram, runBeforeStart, splitRun, stepsFor, type StepsResult } from './before-start.js'
 import { repairLinks, type RepairResult } from './links.js'
 import { expandConfigDir, isPrimaryConfigDir, type ProfilesEnv } from './paths.js'
-import { accountOf, allEnvKeys, findProfile } from './registry.js'
+import { accountOf, allEnvKeys, envKeyProblem, findProfile } from './registry.js'
 import { claudeArgs, SKIP_FLAG } from './shims.js'
 import type { LaunchSpec, OS, Registry } from './types.js'
 
@@ -32,18 +33,25 @@ export function buildLaunch(reg: Registry, profileName: string, args: string[], 
   const problems: string[] = []
   const set: Record<string, string> = {}
   let configDir: string | null = null
+  let unexpandable = false
   if (!primary) {
     configDir = expandConfigDir(profile.config_dir, home, os)
-    if (/\$|%|`/.test(configDir) || configDir.startsWith('~')) problems.push(`config_dir "${profile.config_dir}" has a variable the launcher can't expand`)
+    if (/\$|%|`/.test(configDir) || configDir.startsWith('~')) {
+      problems.push(`config_dir "${profile.config_dir}" has a variable the launcher can't expand; not starting (it would create a new, empty profile)`)
+      unexpandable = true
+    }
     set.CLAUDE_CONFIG_DIR = configDir
   }
-  for (const [k, v] of Object.entries(profile.env ?? {})) set[k] = v
-  const unset = allEnvKeys(reg).filter((k) => !(k in set))
+  // Rule 1: CLAUDE_CONFIG_DIR only ever comes from config_dir (never from env), and the primary never gets it.
+  for (const [k, v] of Object.entries(profile.env ?? {})) if (!envKeyProblem(k)) set[k] = v
+  const unset = allEnvKeys(reg).filter((k) => !(k in set) && !envKeyProblem(k))
   if (primary) unset.unshift('CLAUDE_CONFIG_DIR')
-  const own = claudeArgs(profile).filter((a) => !args.includes(a))
+  // Profile args go first, like the old alias did (a later flag from the user wins); only the skip flag is
+  // de-duplicated, because removing single tokens would split pairs such as `--model opus`.
+  const own = claudeArgs(profile).filter((a) => a !== SKIP_FLAG || !args.includes(SKIP_FLAG))
   const claude = (opts.resolveClaude ?? (() => resolveRealClaude({ os, env, home })))()
   if (!claude) problems.push('claude was not found on PATH (install Claude Code first)')
-  return { profile: profile.name, primary, configDir, set, unset, args: [...own, ...args], claude, loginFound: null, problems, beforeStart: stepsFor(reg, profile) }
+  return { profile: profile.name, primary, configDir, set, unset, args: [...own, ...args], claude, loginFound: null, problems, beforeStart: stepsFor(reg, profile), ...(unexpandable ? { unexpandable } : {}) }
 }
 
 /** The child's environment: base env minus `unset`, plus `set`. Other variables survive untouched. */
@@ -63,14 +71,14 @@ export async function checkLaunch(reg: Registry, spec: LaunchSpec, e: Pick<Profi
   const profile = findProfile(reg, spec.profile)!
   const out = { ...spec, problems: [...spec.problems] }
   const dir = spec.configDir ?? expandConfigDir('~/.claude', e.home, e.os)
-  if (!existsSync(dir)) out.problems.push(`folder ${dir} does not exist yet (it is created on the first start)`)
+  out.notes = existsSync(dir) ? [] : [`folder ${dir} does not exist yet (claude creates it on the first start)`]
   out.loginFound = await loginPresence(spec.configDir, e)
   const type = accountOf(profile).type
   if (out.loginFound === false && (type === 'claude-ai' || type === 'api-key')) out.problems.push(`no login for this folder yet: run ${profile.command || 'claude'} and then /login`)
   return out
 }
 
-const SECRETISH = /(key|token|secret|password|passwd|credential|auth)/i
+const SECRETISH = /(key|token|secret|password|passwd|credential|auth|headers)/i
 
 /** Human-readable --check output. Values of secret-looking keys are masked. */
 export function formatSpec(spec: LaunchSpec, reg: Registry, where?: { home: string; os: OS }): string[] {
@@ -84,11 +92,12 @@ export function formatSpec(spec: LaunchSpec, reg: Registry, where?: { home: stri
   lines.push(`Clears: ${spec.unset.length ? spec.unset.join(' ') : '(nothing)'}`)
   for (const s of spec.beforeStart ?? []) {
     const flags = [s.skipInsideSession ? 'skipped inside a session' : '', s.continueOnError ? 'failures continue' : 'failure stops the launch'].filter(Boolean).join(', ')
-    const missing = where && !isRunnable(splitRun(s.run, where.home, where.os).program, where.os) ? ' — not found, would be skipped' : ''
+    const missing = where && !resolveProgram(splitRun(s.run, where.home, where.os).program, where.os, process.env) ? ' — not found, would be skipped' : ''
     lines.push(`Before start: ${s.run}  (${flags})${missing}`)
   }
   lines.push(`Runs: ${spec.claude ?? 'claude (not found)'}${spec.args.length ? ' ' + spec.args.join(' ') : ''}`)
   lines.push(`Login: ${spec.loginFound === null ? 'unknown' : spec.loginFound ? 'found' : 'not found'}`)
+  for (const n of spec.notes ?? []) lines.push(`Note: ${n}`)
   for (const p of spec.problems) lines.push(`Problem: ${p}`)
   return lines
 }
@@ -104,11 +113,32 @@ export interface RunLaunchOptions {
   spawnImpl?: typeof spawn
 }
 
+/**
+ * npm's `claude.cmd` only runs `node <dp0>\node_modules\…\cli.js %*`. Running that script with node directly avoids
+ * cmd.exe, which would expand `%VAR%` inside arguments and cut them at line breaks. null when the file isn't such a shim.
+ */
+export function npmCmdTarget(cmdFile: string, text: string): string | null {
+  const m = text.match(/"%(?:~dp0|dp0%)\\?([^"%]+\.(?:c|m)?js)"/i)
+  if (!m) return null
+  return path.win32.join(path.win32.dirname(cmdFile), m[1])
+}
+
+/** The existing script behind an npm `.cmd` shim, or null. */
+function npmScriptOf(cmdFile: string): string | null {
+  try {
+    const target = npmCmdTarget(cmdFile, readFileSync(cmdFile, 'utf8'))
+    return target && existsSync(target) ? target : null
+  } catch {
+    return null
+  }
+}
+
 const quoteCmd = (a: string) => (/^[\w./:=@-]+$/.test(a) ? a : `"${a.replace(/"/g, '""')}"`)
 
 /** Starts claude per the spec; resolves with its exit code (or the signal that ended it). */
 export async function runLaunch(spec: LaunchSpec, opts: RunLaunchOptions): Promise<{ code: number | null; signal: NodeJS.Signals | null; repair: RepairResult | null; steps?: StepsResult }> {
   if (!spec.claude) throw new Error(spec.problems.join('; ') || 'claude not found')
+  if (spec.unexpandable) throw new Error(spec.problems.join('; '))
   const notice = opts.onNotice ?? ((l: string) => process.stderr.write(`ads: ${l}\n`))
   let repair: RepairResult | null = null
   try {
@@ -129,7 +159,10 @@ export async function runLaunch(spec: LaunchSpec, opts: RunLaunchOptions): Promi
   const cmdLike = isWin && /\.(cmd|bat)$/i.test(spec.claude)
   const ps1 = isWin && /\.ps1$/i.test(spec.claude)
   let child
-  if (ps1) child = doSpawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', spec.claude, ...spec.args], { stdio: 'inherit', env })
+  const viaNode = cmdLike ? npmScriptOf(spec.claude) : null
+  if (cmdLike && !viaNode && spec.args.some((a) => /[%\r\n]/.test(a))) notice('claude is a .cmd file; "%" and line breaks in arguments may be changed by cmd.exe')
+  if (viaNode) child = doSpawn(process.execPath, [viaNode, ...spec.args], { stdio: 'inherit', env })
+  else if (ps1) child = doSpawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', spec.claude, ...spec.args], { stdio: 'inherit', env })
   else if (cmdLike) child = doSpawn([quoteCmd(spec.claude), ...spec.args.map(quoteCmd)].join(' '), { stdio: 'inherit', env, shell: true }) // .cmd needs a shell
   else child = doSpawn(spec.claude, spec.args, { stdio: 'inherit', env })
 

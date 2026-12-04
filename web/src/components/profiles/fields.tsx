@@ -105,7 +105,7 @@ export function FolderField({ value, onChange, onValid }: { value: string; onCha
   const folder = useDebounced(value.trim())
   const { data, error, isFetching } = useQuery({ queryKey: ['profiles-validate-folder', folder], queryFn: () => profilesApi.validateFolder(folder), enabled: !!folder, staleTime: 5_000 })
   const settled = folder === value.trim() && !isFetching
-  const bad = !!data && (data.primary || !!data.usedBy)
+  const bad = !!data && (data.primary || !!data.usedBy || !!data.problem)
   const ok = settled && !!data && !bad
   useEffect(() => onValid?.(ok), [ok, onValid])
   return (
@@ -123,6 +123,8 @@ export function FolderField({ value, onChange, onValid }: { value: string; onCha
           <p className="text-destructive">~/.claude is the primary (plain claude). Pick another folder.</p>
         ) : data.usedBy ? (
           <p className="text-destructive">Profile "{data.usedBy}" already uses this folder.</p>
+        ) : data.problem ? (
+          <p className="text-destructive">{data.problem}</p>
         ) : data.exists ? (
           <p className="flex items-start gap-1.5 text-[var(--status-idle)]">
             <TriangleAlert className="mt-px size-3.5 shrink-0" />

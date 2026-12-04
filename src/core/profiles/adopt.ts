@@ -8,7 +8,7 @@ import { detectSetup } from './detect.js'
 import { buildLaunch } from './launcher.js'
 import { displayPath, expandConfigDir, isPrimaryConfigDir, normDir, type ProfilesEnv } from './paths.js'
 import { planRegistry, type RcCommentRequest } from './plan.js'
-import type { RcDefinition } from './rcparse.js'
+import { NOT_A_LAUNCHER, type RcDefinition } from './rcparse.js'
 import { findProfile, ignoredFolders, PROFILE_NAME_RE, readRegistry, validateCommandName, validateProfileName } from './registry.js'
 import { shimPaths, SKIP_FLAG } from './shims.js'
 import type { ChangeSet, DetectedSetup, Registry, RegistryProfile } from './types.js'
@@ -20,6 +20,8 @@ export interface AdoptCandidate {
   configDirValue: string
   /** Why it can't be adopted automatically (empty = adoptable). */
   problems: string[]
+  /** Adoptable, but worth knowing (e.g. the command is defined more than once). */
+  warnings: string[]
 }
 
 export interface Comparison {
@@ -47,7 +49,9 @@ export function profileFromDefinition(def: RcDefinition, e: Pick<ProfilesEnv, 'h
   if (!ADOPTABLE.includes(def.kind)) problems.push(`a ${def.kind} is not a launcher`)
   if (!def.configDir) problems.push('does not set CLAUDE_CONFIG_DIR (it starts the primary; plain `claude` already does that)')
   const configDir = def.configDir ?? ''
-  const value = configDir ? expandConfigDir(configDir, e.home, e.os) : ''
+  // "~/x" in quotes stays a literal ~ in the shell: the old launcher really used that (relative) string.
+  const literalTilde = problems.some((p) => p.startsWith('CLAUDE_CONFIG_DIR:') && /quoted ~/.test(p))
+  const value = configDir ? (literalTilde ? configDir : expandConfigDir(configDir, e.home, e.os)) : ''
   if (configDir && isPrimaryConfigDir(configDir, e.home, e.os)) problems.push('points CLAUDE_CONFIG_DIR at ~/.claude; the primary must run with it unset')
   if (/^claude(\.|$)/i.test(def.name)) problems.push('is named "claude"; the real claude command is never replaced')
   const name = nameFor(def, value)
@@ -63,7 +67,7 @@ export function profileFromDefinition(def: RcDefinition, e: Pick<ProfilesEnv, 'h
   if (other.length) profile.args = other
   const nameErr = validateProfileName(name, reg)
   if (nameErr && !findProfile(reg, name)) problems.push(`profile name "${name}": ${nameErr}`)
-  return { definition: def, profile, configDirValue: value, problems }
+  return { definition: def, profile, configDirValue: value, problems, warnings: [] }
 }
 
 /** Old launcher vs `ads <profile>`: same folder string, same env, same flags? */
@@ -111,13 +115,35 @@ export function goesThroughWrapper(def: RcDefinition): boolean {
 /** Launchers that start the primary (no CLAUDE_CONFIG_DIR, e.g. `alias claude-me="claude --dangerously-skip-permissions"`): left untouched. */
 export function keptAsIs(detected: Pick<DetectedSetup, 'rcDefinitions'>): { name: string; file: string; line: number; reason: string }[] {
   return detected.rcDefinitions
-    .filter((d) => (d.kind === 'alias' || d.kind === 'function') && !d.configDir)
+    .filter((d) => (d.kind === 'alias' || d.kind === 'function') && (!d.configDir || d.problems?.includes(NOT_A_LAUNCHER)))
     .map((d) => ({
       name: d.name,
       file: d.file,
       line: d.line,
-      reason: d.name === 'claude' ? 'your claude wrapper; plain claude keeps using it' : 'starts the primary account (plain claude settings); works as before',
+      reason:
+        d.name === 'claude'
+          ? 'your claude wrapper; plain claude keeps using it'
+          : d.problems?.includes(NOT_A_LAUNCHER)
+            ? 'sets CLAUDE_CONFIG_DIR but does not start claude (a helper); left as is'
+            : 'starts the primary account (plain claude settings); works as before',
     }))
+}
+
+/** Startup files in the order a shell reads them; a later definition of the same name wins. */
+const LOAD_ORDER = ['.zshenv', '.zprofile', '.zshrc', '.zlogin', '.profile', '.bash_profile', '.bashrc', 'config.fish']
+const loadRank = (file: string) => {
+  const i = LOAD_ORDER.indexOf(file.split(/[/\\]/).pop() ?? '')
+  return i < 0 ? LOAD_ORDER.length : i
+}
+
+/** The definition of each alias/function name the shell ends up using: the last one, in load order. */
+function effectiveDefinitions(defs: RcDefinition[]): { def: RcDefinition; others: RcDefinition[] }[] {
+  const byName = new Map<string, RcDefinition[]>()
+  for (const d of defs) if (ADOPTABLE.includes(d.kind)) byName.set(d.name, [...(byName.get(d.name) ?? []), d])
+  return [...byName.values()].map((list) => {
+    const sorted = [...list].sort((a, b) => loadRank(a.file) - loadRank(b.file) || a.line - b.line)
+    return { def: sorted[sorted.length - 1], others: sorted.slice(0, -1) }
+  })
 }
 
 /** Unmanaged launchers to offer: adoptable, not already in the registry, folder not ignored. */
@@ -126,14 +152,15 @@ export function adoptCandidates(detected: Pick<DetectedSetup, 'rcDefinitions'>, 
   const managedDirs = new Set((reg?.profiles ?? []).map((p) => normDir(expandConfigDir(p.config_dir, e.home, e.os), e.os)))
   const managedCmds = new Set((reg?.profiles ?? []).map((p) => p.command).filter(Boolean))
   const out: AdoptCandidate[] = []
-  const seen = new Set<string>()
-  for (const d of detected.rcDefinitions) {
-    if (!ADOPTABLE.includes(d.kind) || !d.configDir || seen.has(d.name)) continue
+  const behaviour = (d: RcDefinition) => JSON.stringify([d.configDir, d.env, d.flags])
+  for (const { def: d, others } of effectiveDefinitions(detected.rcDefinitions)) {
+    if (!d.configDir || d.problems?.includes(NOT_A_LAUNCHER)) continue
     const c = profileFromDefinition(d, e, reg)
     const dir = normDir(c.configDirValue, e.os)
     if (ignored.has(dir) || isPrimaryConfigDir(d.configDir, e.home, e.os)) continue
     if (managedCmds.has(d.name) && managedDirs.has(dir)) continue
-    seen.add(d.name)
+    const differ = others.filter((o) => behaviour(o) !== behaviour(d))
+    if (differ.length) c.warnings.push(`${d.name} is defined ${others.length + 1} times and they differ (${differ.map((o) => `${o.file}:${o.line}`).join(', ')}); the last one, ${d.file}:${d.line}, is what your shell uses and is the one adopted`)
     out.push(c)
   }
   return out
@@ -217,6 +244,7 @@ export async function planAdopt(e: ProfilesEnv, opts: AdoptOptions = {}): Promis
   }
   const title = adopted.length ? `Adopt ${adopted.map((a) => a.candidate.definition.name).join(', ')}` : 'Adopt (nothing to adopt)'
   const changeSet = await planRegistry(e, desired, { title, rcComments: comments })
+  for (const a of adopted) changeSet.warnings.push(...a.candidate.warnings)
   // With nothing adopted, don't create a registry just to hold the primary (unless folders were marked ignored).
   if (!adopted.length && !opts.ignore?.length) changeSet.actions = changeSet.actions.filter((a) => a.kind !== 'write-file' || a.path !== e.registryPath)
   return { changeSet, desired, adopted, skipped, keptAsIs: keptAsIs(detected) }

@@ -5,7 +5,7 @@
 
 import { SHIM_MARKER } from './detect.js'
 import { expandConfigDir, isPrimaryConfigDir, onPath, pathFor, shimDir, type ProfilesEnv } from './paths.js'
-import { allEnvKeys } from './registry.js'
+import { allEnvKeys, COMMAND_NAME_RE, envKeyProblem, PROFILE_NAME_RE } from './registry.js'
 import { stepsFor } from './before-start.js'
 import { PATH_MARKER, shellWords } from './rcparse.js'
 import type { Action, BeforeStartStep, OS, Registry, RegistryProfile } from './types.js'
@@ -37,13 +37,11 @@ export interface ShimFile {
   mode: number
 }
 
-const HOME_PREFIX = /^(~(?=$|[/\\])|\$\{HOME\}|\$HOME|%USERPROFILE%|\$env:USERPROFILE|\$\{env:USERPROFILE\})/i
-
-/** Splits a stored config_dir into "starts at home?" + the exact rest, so every shell rebuilds the same string. */
+/** Splits a stored config_dir into "starts at home?" + the exact rest, so every shell rebuilds the same string. Same rule as expandConfigDir. */
 function splitHome(stored: string, o: OS): { home: boolean; rest: string } {
-  const m = stored.match(HOME_PREFIX)
-  if (m && (o === 'win32' || !/^%|\$env/i.test(m[0]))) return { home: true, rest: stored.slice(m[0].length) }
-  return { home: false, rest: stored }
+  const marker = '\u0000HOME\u0000'
+  const expanded = expandConfigDir(stored, marker, o)
+  return expanded.startsWith(marker) ? { home: true, rest: expanded.slice(marker.length) } : { home: false, rest: stored }
 }
 
 const shSingle = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
@@ -68,8 +66,11 @@ export function shimPaths(command: string, e: Pick<ProfilesEnv, 'home' | 'os' | 
 export function shimFiles(reg: Registry, profile: RegistryProfile, e: Pick<ProfilesEnv, 'home' | 'os' | 'env'>): ShimFile[] {
   if (!profile.command) return []
   assertNotClaude(profile.command)
+  if (!PROFILE_NAME_RE.test(profile.name)) throw new ShimNameError(`Profile name "${profile.name}" can't be used in a command file.`)
+  if (!COMMAND_NAME_RE.test(profile.command)) throw new ShimNameError(`Command "${profile.command}" can't be used as a file name.`)
+  for (const k of Object.keys(profile.env)) if (envKeyProblem(k)) throw new ShimNameError(envKeyProblem(k)!)
   const primary = isPrimaryConfigDir(profile.config_dir, e.home, e.os)
-  const keys = allEnvKeys(reg).filter((k) => !(k in profile.env))
+  const keys = allEnvKeys(reg).filter((k) => !(k in profile.env) && !envKeyProblem(k))
   const args = claudeArgs(profile)
   const files = shimPaths(profile.command, e)
   for (const f of files) assertNotClaude(f)
@@ -83,23 +84,35 @@ function header(profile: RegistryProfile, comment: string): string[] {
 }
 
 /** One pre-launch step as sh: same checks as the launcher (inside-session skip, executable test, message on failure). */
+const shWord = (w: string) => {
+  const { home, rest } = splitHome(w, 'linux')
+  return home ? `"$HOME${shDouble(rest)}"` : shSingle(rest)
+}
+
 function shStep(s: BeforeStartStep, label: string): string {
   const words = shellWords(s.run).map((w) => w.value)
-  const { home, rest } = splitHome(words[0] ?? '', 'linux')
-  const prog = home ? `"$HOME${shDouble(rest)}"` : shSingle(rest)
-  const run = [prog, ...words.slice(1).map(shSingle)].join(' ')
-  const tests = [...(s.skipInsideSession ? ['[ -z "${CLAUDECODE:-}" ]'] : []), `[ -x ${prog} ]`].join(' && ')
-  const onFail = s.continueOnError ? `echo "${label}: pre-launch step failed, continuing" >&2` : `{ echo "${label}: pre-launch step failed" >&2; exit 1; }`
+  const prog = shWord(words[0] ?? '')
+  const run = [prog, ...words.slice(1).map(shWord)].join(' ')
+  const found = /\//.test(words[0] ?? '') ? `[ -x ${prog} ]` : `command -v ${prog} >/dev/null 2>&1`
+  const tests = [...(s.skipInsideSession ? ['[ -z "${CLAUDECODE:-}" ]'] : []), found].join(' && ')
+  const onFail = s.continueOnError ? `echo ${shSingle(`${label}: pre-launch step failed, continuing`)} >&2` : `{ echo ${shSingle(`${label}: pre-launch step failed`)} >&2; exit 1; }`
   return `if ${tests}; then ${run} || ${onFail}; fi`
 }
 
+const cmdWord = (w: string) => {
+  const { home, rest } = splitHome(w, 'win32')
+  return `"${home ? '%USERPROFILE%' : ''}${cmdValue(rest)}"`
+}
+
 function cmdStep(s: BeforeStartStep, label: string): string {
-  const words = shellWords(s.run).map((w) => w.value)
-  const { home, rest } = splitHome(words[0] ?? '', 'win32')
-  const prog = `"${home ? '%USERPROFILE%' : ''}${cmdValue(rest)}"`
-  const run = [prog, ...words.slice(1).map((a) => `"${cmdValue(a)}"`)].join(' ')
+  const words = shellWords(s.run, 'powershell').map((w) => w.value)
+  const first = words[0] ?? ''
+  const prog = cmdWord(first)
+  const args = words.slice(1).map(cmdWord)
+  const run = /\.ps1$/i.test(first) ? ['powershell.exe -NoProfile -ExecutionPolicy Bypass -File', prog, ...args].join(' ') : ['call', prog, ...args].join(' ')
+  const found = /[\\/]/.test(first) ? `if exist ${prog}` : `where ${prog} >nul 2>nul &&`
   const onFail = s.continueOnError ? `echo ${label}: pre-launch step failed, continuing 1>&2` : `(echo ${label}: pre-launch step failed 1>&2 & exit /b 1)`
-  return `${s.skipInsideSession ? 'if not defined CLAUDECODE ' : ''}if exist ${prog} call ${run} || ${onFail}`
+  return `${s.skipInsideSession ? 'if not defined CLAUDECODE ' : ''}${found} ${run} || ${onFail}`
 }
 
 function shContent(profile: RegistryProfile, primary: boolean, clear: string[], args: string[], steps: BeforeStartStep[]): string {
@@ -117,8 +130,8 @@ function shContent(profile: RegistryProfile, primary: boolean, clear: string[], 
 
 function cmdContent(profile: RegistryProfile, primary: boolean, clear: string[], args: string[], steps: BeforeStartStep[]): string {
   const lines = ['@echo off', ...header(profile, 'rem'), 'setlocal']
-  lines.push('where ads >nul 2>nul')
-  lines.push(`if %ERRORLEVEL%==0 (`, `  call ads ${profile.name} %*`, '  exit /b %ERRORLEVEL%', ')')
+  // No ( … ) block: cmd expands %ERRORLEVEL% when it reads a block, which would hide claude's exit code.
+  lines.push('where ads >nul 2>nul || goto noads', `call ads ${profile.name} %*`, 'exit /b %ERRORLEVEL%', ':noads')
   lines.push('rem AgentsDotSync is not installed: start claude directly with the same settings.')
   for (const k of [...clear, ...(primary ? ['CLAUDE_CONFIG_DIR'] : [])]) lines.push(`set "${k}="`)
   if (!primary) {
@@ -154,23 +167,36 @@ export function pathEntryAction(e: Pick<ProfilesEnv, 'home' | 'os' | 'env'>, rcF
   return { kind: 'path-entry', os: e.os, dir, how: 'rc-line', file: rcFile, line: pathRcLine(dir, e.home, rcFile) }
 }
 
-/** Windows user PATH (HKCU\Environment\Path) through PowerShell. Returns the previous value for undo. */
+/**
+ * Windows user PATH (HKCU\Environment\Path), read and written raw: `%VAR%` entries stay unexpanded and the value stays
+ * REG_EXPAND_SZ. Returns the previous value for undo.
+ */
 export async function readUserPath(e: Pick<ProfilesEnv, 'exec'>): Promise<string> {
-  const r = await e.exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "[Environment]::GetEnvironmentVariable('Path','User')"])
+  const ps = "$k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment'); if ($k) { [Console]::Out.Write($k.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)) }"
+  const r = await e.exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps])
   if (r.code !== 0) throw new Error(`Could not read the user PATH: ${r.stderr.trim() || r.code}`)
   return r.stdout.replace(/\r?\n$/, '')
 }
 
 export async function writeUserPath(value: string, e: Pick<ProfilesEnv, 'exec'>): Promise<void> {
-  const r = await e.exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `[Environment]::SetEnvironmentVariable('Path', ${psSingle(value)}, 'User')`])
+  // Writing through the registry keeps REG_EXPAND_SZ; touching a dummy user variable afterwards makes Windows
+  // broadcast the change so new terminals see it.
+  const ps = [
+    "$k=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')",
+    `$k.SetValue('Path', ${psSingle(value)}, [Microsoft.Win32.RegistryValueKind]::ExpandString)`,
+    '$k.Close()',
+    "[Environment]::SetEnvironmentVariable('AGENTSDOTSYNC_PATH_REFRESH', '1', 'User')",
+    "[Environment]::SetEnvironmentVariable('AGENTSDOTSYNC_PATH_REFRESH', $null, 'User')",
+  ].join('; ')
+  const r = await e.exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps])
   if (r.code !== 0) throw new Error(`Could not set the user PATH: ${r.stderr.trim() || r.code}`)
 }
 
-/** Appends `dir` to the user PATH unless present. Returns the old value (null when nothing changed). */
+/** Appends `dir` to the user PATH unless present (other entries kept byte for byte). Returns the old value (null when nothing changed). */
 export async function appendUserPath(dir: string, e: Pick<ProfilesEnv, 'exec'>): Promise<string | null> {
   const old = await readUserPath(e)
-  const parts = old.split(';').filter(Boolean)
-  if (parts.some((p) => p.replace(/[\\/]+$/, '').toLowerCase() === dir.replace(/[\\/]+$/, '').toLowerCase())) return null
-  await writeUserPath([...parts, dir].join(';'), e)
+  const norm = (p: string) => p.replace(/[\\/]+$/, '').toLowerCase()
+  if (old.split(';').some((p) => norm(p) === norm(dir))) return null
+  await writeUserPath(old === '' ? dir : old.endsWith(';') ? old + dir : `${old};${dir}`, e)
   return old
 }

@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { cp, lstat, mkdir, readdir, readFile, readlink, stat, symlink } from 'node:fs/promises'
 import { atomicWrite } from './registry.js'
-import { expandConfigDir, isPrimaryConfigDir, normDir, pathFor, primaryDir, type ProfilesEnv } from './paths.js'
+import { expandConfigDir, isPrimaryConfigDir, normDir, pathFor, primaryDir, sameDir, type ProfilesEnv } from './paths.js'
 import type { OS, Registry, ShareItem } from './types.js'
 
 export type LinkMethod = 'symlink' | 'junction' | 'copy-in-step'
@@ -28,7 +28,7 @@ export async function linkStatus(file: string, target: string, o: OS, copies?: C
   if (st.isSymbolicLink()) {
     const to = stripNt(await readlink(file).catch(() => ''))
     const abs = pathFor(o).resolve(pathFor(o).dirname(file), to)
-    if (normDir(abs, o) !== normDir(target, o)) return 'wrong-link'
+    if (!sameDir(abs, target, o)) return 'wrong-link'
     return (await stat(file).catch(() => null)) ? 'linked' : 'broken'
   }
   if (copies?.pairs[normDir(file, o)]) return 'copy-in-step'
@@ -106,6 +106,8 @@ export async function mergeIntoShared(from: string, into: string, entries: strin
 /** Creates the link (or the first copy of a kept-in-step file). `file` must not exist. */
 export async function createLink(file: string, target: string, method: LinkMethod, o: OS, e?: Pick<ProfilesEnv, 'cacheDir'>): Promise<void> {
   if (await lstat(file).catch(() => null)) throw new Error(`${file} already exists`)
+  // A profile folder that is really the primary (~/.Claude, a link to ~/.claude): the link would point at itself.
+  if (sameDir(file, target, o)) throw new Error(`${file} and ${target} are the same place; not linking it to itself`)
   const isDir = (await stat(target).catch(() => null))?.isDirectory() ?? false
   if (method === 'copy-in-step') {
     await cp(target, file, { recursive: isDir, errorOnExist: true, force: false })

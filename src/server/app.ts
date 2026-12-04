@@ -87,6 +87,18 @@ export function createApp(opts: ServerOptions & { key: string }) {
     await next()
   })
 
+  // The cookie is sent by pages on any localhost port (cookies ignore the port), so writes must come from this
+  // page itself: a request from another origin (Origin / Sec-Fetch-Site) is refused before it reaches a route.
+  const allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`))
+  app.use('/api/*', async (c, next) => {
+    if (c.req.method !== 'GET' && c.req.method !== 'HEAD') {
+      const origin = c.req.header('origin')
+      const site = c.req.header('sec-fetch-site')
+      if ((origin && !allowedOrigins.has(origin)) || (site && site !== 'same-origin' && site !== 'none')) return c.json({ error: 'Cross-site request refused.' }, 403)
+    }
+    await next()
+  })
+
   // Settings change masking, profiles, costs and Open in; apply them before every request (they're cached in memory).
   let settings: Settings = DEFAULTS
   app.use('/api/*', async (_c, next) => {

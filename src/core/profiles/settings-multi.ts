@@ -10,7 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { liveSessions } from '../providers/claude/live.js'
 import { profileFromDir } from '../providers/claude/profiles.js'
-import { redactJson } from '../redact.js'
+import { MASK, redactJson } from '../redact.js'
 import { expandConfigDir, isPrimaryConfigDir } from './paths.js'
 import type { ChangeSet, Registry, RegistryProfile } from './types.js'
 
@@ -98,10 +98,34 @@ const ACCOUNT_KEY_NAMES = new Set([
   'CLAUDE_CODE_SUBAGENT_MODEL',
 ])
 
-/** Env keys that pick the account / provider / pinned models: per profile only. */
+const MORE_ACCOUNT_KEYS = ['ANTHROPIC_CUSTOM_HEADERS', 'GOOGLE_APPLICATION_CREDENTIALS', 'GOOGLE_CLOUD_PROJECT', 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_VERTEX_BASE_URL', 'ANTHROPIC_BEDROCK_BASE_URL']
+
+/** Env keys that pick the account / provider / pinned models / credentials: per profile only. */
 export function isAccountEnvKey(key: string): boolean {
-  return ACCOUNT_KEY_NAMES.has(key) || key.startsWith('CLAUDE_CODE_USE_') || key.startsWith('AWS_') || /^VERTEX_REGION_/.test(key)
+  return (
+    ACCOUNT_KEY_NAMES.has(key) ||
+    MORE_ACCOUNT_KEYS.includes(key) ||
+    key.startsWith('CLAUDE_CODE_USE_') ||
+    /^CLAUDE_CODE_SKIP_.*_AUTH$/.test(key) ||
+    key.startsWith('AWS_') ||
+    /^VERTEX_REGION_/.test(key)
+  )
 }
+
+/** Top-level settings.json keys that hold credentials or pick the login: per profile only, like account env. */
+export const ACCOUNT_TOP_KEYS = ['apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport', 'forceLoginMethod', 'forceLoginOrgUUID']
+
+/** Top-level account keys a change would write or remove. */
+function touchedTopAccountKeys(change: SettingsChange): string[] {
+  if (change.op === 'set') return Object.keys(change.value).filter((k) => ACCOUNT_TOP_KEYS.includes(k))
+  if (change.op === 'unset') {
+    const p = pathOf(change.path)
+    return p.length && ACCOUNT_TOP_KEYS.includes(p[0]!) ? [p[0]!] : []
+  }
+  return []
+}
+
+const hasMask = (v: unknown): boolean => (typeof v === 'string' ? v.includes(MASK) : Array.isArray(v) ? v.some(hasMask) : isPlainObject(v) ? Object.values(v).some(hasMask) : false)
 
 // ---- reading + comparing ----
 
@@ -270,6 +294,8 @@ export interface PlanSettingsOptions {
 
 export function validateChange(change: SettingsChange): void {
   if (change.op === 'set' && !isPlainObject(change.value)) throw new ProfileFeatureError('set needs a JSON object')
+  if (change.op === 'set' && hasMask(change.value)) throw new ProfileFeatureError('That value is a hidden (masked) value; type the real value instead.')
+  if (change.op === 'set' && isPlainObject(change.value.env) && 'CLAUDE_CONFIG_DIR' in change.value.env) throw new ProfileFeatureError('CLAUDE_CONFIG_DIR is the profile folder itself and is never set in settings.json.')
   if (change.op === 'unset' && pathOf(change.path).length === 0) throw new ProfileFeatureError('unset needs a key, e.g. permissions.defaultMode')
   if (change.op === 'addAllow' && (!Array.isArray(change.rules) || !change.rules.length || change.rules.some((r) => typeof r !== 'string' || !r.trim())))
     throw new ProfileFeatureError('addAllow needs one or more permission rules')
@@ -282,7 +308,7 @@ export function planSettingsChange(registry: Registry, change: SettingsChange, o
   if (!targets.length) throw new ProfileFeatureError('No profiles to change')
 
   const envKeys = touchedEnvKeys(change)
-  const accountKeys = envKeys.filter((k) => k === 'env' || isAccountEnvKey(k))
+  const accountKeys = [...envKeys.filter((k) => k === 'env' || isAccountEnvKey(k)), ...touchedTopAccountKeys(change)]
   if (accountKeys.length && targets.length > 1)
     throw new ProfileFeatureError(
       `Refused: ${accountKeys.join(', ')} ${accountKeys.length > 1 ? 'are' : 'is'} account settings and differ per profile. Change ${accountKeys.length > 1 ? 'them' : 'it'} in one profile at a time.`,
