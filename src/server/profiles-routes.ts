@@ -104,6 +104,8 @@ export interface ActionView {
   before?: unknown
   after?: unknown
   entries?: string[]
+  /** merge-into-shared: the profile's own copy the entries come from. */
+  from?: string
 }
 
 export interface ChangeSetView {
@@ -189,6 +191,7 @@ export function registerProfilesRoutes(app: Hono, ctx: ProfilesRouteContext) {
         break
       case 'merge-into-shared':
         v.path = d(a.into)
+        v.from = d(a.from)
         v.entries = a.entries
         break
       case 'link':
