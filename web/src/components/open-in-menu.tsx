@@ -24,17 +24,17 @@ const GROUPS: { kind: Opener['kind']; label: string; icon: typeof FolderOpen }[]
 
 /**
  * "Open in ▾": AgentsDotSync's Explorer (when `explorerPath` is given), Finder, a terminal there, or an editor.
- * Nothing is changed.
+ * Nothing is changed. `onOpen` replaces the default request (e.g. profile folders outside the selected profile).
  */
-export function OpenInMenu(props: { target: OpenTarget; path?: string; explorerPath?: string; className?: string; size?: 'sm' | 'xs' }) {
-  const { target, path, explorerPath, className, size = 'sm' } = props
+export function OpenInMenu(props: { target: OpenTarget; path?: string; explorerPath?: string; className?: string; size?: 'sm' | 'xs'; onOpen?: (app: string) => Promise<unknown> }) {
+  const { target, path, explorerPath, className, size = 'sm', onOpen } = props
   const { provider, profile } = useProfile()
   const navigate = useNavigate()
   const { data: openers = [] } = useQuery({ queryKey: ['openers'], queryFn: api.openers, staleTime: Infinity })
 
   const open = async (o: Opener) => {
     try {
-      await api.openIn(provider, profile!.id, o.id, target)
+      await (onOpen ? onOpen(o.id) : api.openIn(provider, profile!.id, o.id, target))
     } catch (e) {
       toast.error(`Couldn't open in ${o.label}: ${(e as Error).message}`)
     }

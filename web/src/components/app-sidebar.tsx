@@ -1,4 +1,4 @@
-import { Braces, Network, ClipboardList, FolderTree, Gauge, History, LayoutDashboard, MessagesSquare, RefreshCw, Settings, SlidersHorizontal, Sparkles } from 'lucide-react'
+import { Braces, UserCog, Network, ClipboardList, FolderTree, Gauge, History, LayoutDashboard, MessagesSquare, RefreshCw, Settings, SlidersHorizontal, Sparkles } from 'lucide-react'
 import { NavLink, useLocation } from 'react-router-dom'
 import { Logo } from '@/components/logo'
 import {
@@ -19,6 +19,7 @@ export const NAV = [
   { to: '/sessions', label: 'Sessions', icon: MessagesSquare },
   { to: '/sync', label: 'Sync', icon: RefreshCw },
   { to: '/agents', label: 'Agents', icon: Network },
+  { to: '/profiles', label: 'Profiles', icon: UserCog },
   { to: '/skills', label: 'Skills', icon: Sparkles },
   { to: '/plans', label: 'Plans', icon: ClipboardList },
   { to: '/config', label: 'Config', icon: SlidersHorizontal },
@@ -62,7 +63,7 @@ export function AppSidebar() {
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
-        <p className="px-2 text-xs text-muted-foreground">Read-only, except when you sync</p>
+        <p className="px-2 text-xs text-muted-foreground">Read-only, except when you sync or change profiles</p>
       </SidebarFooter>
     </Sidebar>
   )
