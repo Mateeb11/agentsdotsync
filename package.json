@@ -27,7 +27,8 @@
   "type": "module",
   "bin": {
     "agentsdotsync": "dist/cli.js",
-    "adsync": "dist/cli.js"
+    "adsync": "dist/cli.js",
+    "ads": "dist/ads.js"
   },
   "files": [
     "dist",
@@ -40,7 +41,7 @@
   "scripts": {
     "dev": "tsx watch src/cli.ts --no-open --port 4417",
     "dev:web": "npm --prefix web run dev",
-    "build": "npm --prefix web run build && tsup src/cli.ts --format esm --target node20 --clean=false --out-dir dist",
+    "build": "npm --prefix web run build && tsup src/cli.ts src/ads.ts --format esm --target node20 --clean=false --out-dir dist",
     "start": "node dist/cli.js",
     "test": "vitest run",
     "typecheck": "tsc -p .",
