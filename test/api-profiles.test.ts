@@ -2,7 +2,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { keychainService } from '../src/core/profiles/paths.js'
 import { encodeProjectPath } from '../src/core/providers/claude/pathcodec.js'
 import { createApp } from '../src/server/app.js'
 import { fakeMachine, IS_WIN, macHome, write } from './profiles-helpers.js'
@@ -18,8 +17,8 @@ const zshrcBefore = readFileSync(zshrc, 'utf8')
 const fm = fakeMachine(home)
 const clock = { now: Date.now() }
 fm.e.now = () => clock.now
-fm.keychain.add(keychainService(null))
-fm.keychain.add(keychainService(path.join(home, '.claude-work')))
+fm.addLogin(null)
+fm.addLogin(path.join(home, '.claude-work'))
 
 // a conversation in the primary, and an MCP server with a key
 const project = path.join(home, 'Code', 'app')

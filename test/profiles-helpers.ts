@@ -4,7 +4,7 @@ import { chmodSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, read
 import os from 'node:os'
 import path from 'node:path'
 import type { ExecFn, ProfilesEnv } from '../src/core/profiles/paths.js'
-import { currentOS } from '../src/core/profiles/paths.js'
+import { currentOS, keychainService } from '../src/core/profiles/paths.js'
 
 export const IS_WIN = process.platform === 'win32'
 export const FIXTURE_MAC = path.join(import.meta.dirname, 'fixtures/profiles-mac-home')
@@ -23,6 +23,11 @@ export interface FakeMachine {
   /** Keychain services that "exist". */
   keychain: Set<string>
   userPath: { value: string }
+  /**
+   * Gives the profile with this CLAUDE_CONFIG_DIR value (null = the primary) a login, the way Claude Code stores
+   * it on this OS: a macOS keychain item named after the value, elsewhere `<dir>/.credentials.json`.
+   */
+  addLogin: (configDirValue: string | null) => void
 }
 
 /** A ProfilesEnv on a fake home: PATH = the given dirs, exec faked (keychain names, Windows user PATH). */
@@ -50,6 +55,10 @@ export function fakeMachine(home: string, opts: { pathDirs?: string[]; os?: Prof
     calls,
     keychain,
     userPath,
+    addLogin: (value) => {
+      if (o === 'darwin') keychain.add(keychainService(value))
+      else write(path.join(value ?? path.join(home, '.claude'), '.credentials.json'), '{}')
+    },
     e: { home, os: o, env, exec, cacheDir, registryPath: path.join(home, '.claude-profiles.json'), now: () => Date.UTC(2026, 11, 4, 12, 0, 0) },
   }
 }

@@ -7,7 +7,6 @@ import { profileCommand, adsMain } from '../src/core/profiles/cli.js'
 import { detectSetup } from '../src/core/profiles/detect.js'
 import { diagnose, doctor, gatherDoctorFacts } from '../src/core/profiles/doctor.js'
 import { buildLaunch } from '../src/core/profiles/launcher.js'
-import { keychainService } from '../src/core/profiles/paths.js'
 import { planRegistry, PLAN_TTL_MS } from '../src/core/profiles/plan.js'
 import { readRegistry } from '../src/core/profiles/registry.js'
 import type { ChangeSet, Registry } from '../src/core/profiles/types.js'
@@ -23,8 +22,8 @@ describe.skipIf(IS_WIN)('adopt on a copy of this Mac (claude-work alias, ignored
   it('detects the layout: folders, logins by keychain name, the alias, the real claude in ~/.local/bin', async () => {
     const home = macHome()
     const m = fakeMachine(home, { env: { ADS_PROFILES_IGNORE: '~/.claude-personal' } })
-    m.keychain.add(keychainService(null))
-    m.keychain.add(keychainService(path.join(home, '.claude-work')))
+    m.addLogin(null)
+    m.addLogin(path.join(home, '.claude-work'))
     const det = await detectSetup(m.e)
     expect(det.folders.map((f) => [path.basename(f.path), f.hasLogin, f.hasClaudeJson, f.ignored])).toEqual([
       ['.claude', true, true, false],
@@ -39,6 +38,7 @@ describe.skipIf(IS_WIN)('adopt on a copy of this Mac (claude-work alias, ignored
   it('adopt changes only the approved files, keeps the exact strings, comments (not deletes), and undo restores byte for byte', async () => {
     const home = macHome()
     const m = fakeMachine(home)
+    m.addLogin(`${home}/.claude-work`) // before the snapshot: off macOS the login is a file in the folder
     const before = treeSnapshot(home)
     const zshBefore = readFileSync(path.join(home, '.zshrc'), 'utf8')
 
@@ -82,7 +82,6 @@ describe.skipIf(IS_WIN)('adopt on a copy of this Mac (claude-work alias, ignored
 
     // --check through the CLI
     const c = capture()
-    m.keychain.add(keychainService(`${home}/.claude-work`))
     expect(await adsMain(['work', '--check'], { env: m.e, io: c.io })).toBe(0)
     expect(c.out.join('\n')).toContain(`CLAUDE_CONFIG_DIR: ${home}/.claude-work   (stored as $HOME/.claude-work)`)
     expect(c.out.join('\n')).toContain('Login: found')
@@ -184,7 +183,7 @@ describe('planner + executor', () => {
     const before = treeSnapshot(home)
     const cs = await planRegistry(m.e, newProfileRegistry(home), { title: 'Add lab' })
     const kinds = cs.actions.map((a) => a.kind)
-    expect(kinds).toEqual(['write-file', 'mkdir', 'write-file', 'link', 'write-file', ...(IS_WIN ? ['write-file'] : []), 'path-entry'])
+    expect(kinds).toEqual(['write-file', 'mkdir', 'write-file', 'link', 'write-file', 'path-entry']) // one command file per OS (Windows: .cmd only)
     const settings = cs.actions.find((a) => a.kind === 'write-file' && a.path.endsWith('settings.json')) as Extract<ChangeSet['actions'][number], { kind: 'write-file' }>
     expect(JSON.parse(settings.content)).toEqual({ theme: 'dark', env: { KEEP: 'x' }, skipDangerousModePermissionPrompt: true })
     await applyChangeSet(cs, m.e)
