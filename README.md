@@ -1,6 +1,6 @@
 # AgentsDotSync
 
-See, and soon sync, everything your AI coding agents keep in their dot-folders: sessions, skills, plans,
+See and sync everything your AI coding agents keep in their dot-folders: sessions, skills, plans,
 settings, MCP servers and memory. **Claude Code** is supported today (`~/.claude` and `~/.claude.json`);
 Codex and Gemini CLI are planned.
 
@@ -8,16 +8,19 @@ Codex and Gemini CLI are planned.
 npx agentsdotsync        # or, once installed: adsync
 ```
 
-It starts a small server on `127.0.0.1` and opens the UI in your browser. Nothing is uploaded and nothing in your
-agent folders is changed.
+It starts a small server on `127.0.0.1` and opens the UI in your browser. Viewing changes nothing. Cloud sync is
+off until you set it up, and it only writes into your agent folders when you sync, with a backup of every file it
+changes.
 
 ## What you can see
 
 | Page | What it shows |
 |---|---|
 | **Overview** | Sessions, open sessions, skills, plans, MCP servers, disk use by category, and things that need attention (sessions close to Claude's 30-day cleanup, broken skill links, left-over session files) |
-| **Usage** | Plan limits (5-hour and weekly, from your status line), which service answers your requests (Claude subscription, API key, Vertex AI, Bedrock…), tokens and estimated cost by day, model and session, busiest hours and projects. Costs are estimates at Anthropic's list prices |
-| **Sessions** | Every conversation, grouped by project, with live status (working, idle, ended, stale), a readable conversation view (newest or oldest first), search, and the `claude --resume` command to copy |
+| **Usage** | Plan limits (5-hour and weekly, from your status line), which service answers your requests (Claude subscription, API key, Vertex AI, Bedrock…), tokens and estimated cost by day, model, session and command (slash commands, skills, typed prompts), busiest hours and projects. Costs are estimates at Anthropic's list prices |
+| **Sessions** | Every conversation, grouped by project, with live status (working, idle, ended, stale), a readable conversation view (newest or oldest first), search, and the `claude --resume` command to copy. Each session's **Agents** tab shows its sub-agents as a graph and a timeline, with each agent's conversation |
+| **Agents** | Sub-agents across all sessions: runs per day, models and agent types, the heaviest sub-agents and sessions, and ways to spend less |
+| **Sync** | Cloud sync: preview of what would upload, download, update or merge, conflicts with a line diff to pick from, your devices, and clean up of old versions |
 | **Skills** | Your skills with their name and description, rendered `SKILL.md`, linked skills followed, broken links flagged |
 | **Plans** | Plans from plan mode, plans kept in project memory, and `*PLAN.md` files Claude wrote into your projects, each linked to the conversation that wrote it |
 | **Config** | `settings.json` and `settings.local.json` with where each value comes from, permissions, hooks, plugins, MCP servers, `CLAUDE.md`, agents and commands |
@@ -31,10 +34,45 @@ other editors it finds.
 Profiles are detected automatically: `~/.claude`, any `~/.claude-<name>` folder, `CLAUDE_CONFIG_DIR`, and the
 `~/.claude-profiles.json` registry.
 
+## Cloud sync
+
+Sync your setup and sessions between computers through a folder your cloud app already syncs: **Google Drive**
+(for desktop), **Dropbox**, **OneDrive** or **iCloud Drive**. Set it up in **Settings → Cloud**; AgentsDotSync finds
+these folders and only writes inside `<folder>/AgentsDotSync/`. No account or server of ours is involved.
+
+- **Encryption** is on by default: contents and file names are encrypted (AES-256-GCM) with a key protected by your
+  passphrase. Each computer asks for the passphrase once, then keeps the key in the system keychain (macOS Keychain,
+  Windows Credential Manager, Secret Service on Linux).
+- **Recovery key:** 24 words shown once at setup. With the passphrase forgotten and no set-up computer left, it is
+  the only way back in. Settings can change the passphrase or make a new recovery key.
+- **What syncs:** skills (linked ones as files), agents, commands, `CLAUDE.md`, `settings.json`,
+  `settings.local.json`, your scripts, plugin lists, sessions with their sub-agents, project memory, plans, prompt
+  history, and from `.claude.json` only MCP servers and per-project MCP servers and allowed tools. Paths under your
+  home folder are adjusted for each computer. AgentsDotSync's own "follows you" settings sync too.
+- **What never syncs:** login files and other secrets, caches and anything rebuildable, and files that only make sense
+  on one computer.
+- **Merging, not overwriting:** a file changed on one side is taken; a session continued on two computers is kept as
+  two sessions; prompt history is combined line by line; `.claude.json` is merged key by key. A config file changed
+  on both sides is a **conflict**: nothing is written until you pick a version (a line diff shows the difference,
+  secrets masked).
+- **Open sessions** are never written on another computer until they have ended there. If that computer isn't seen
+  for a day (switched off or gone with a session open), the session syncs as usual and the Sync page says so.
+- **Backups, never deletes:** every local file that sync changes is copied to `~/.cache/agentsdotsync/backups/` first,
+  and nothing is ever deleted from your agent folders.
+- **Live view:** sessions open on another computer show up in Sessions and can be watched live (view only), as
+  fast as your cloud app syncs.
+- **Background sync:** `adsync daemon install` runs sync at login (macOS launchd, Linux systemd, Windows Task
+  Scheduler) and applies changes that need no decision; conflicts wait for you on the Sync page.
+- **Encryption switch:** turn encryption on or off later in Settings; other computers pause and follow along.
+- **Start over** clears the `AgentsDotSync` folder (type `START OVER`) and uploads again from your local files.
+  **Clean up old versions** removes contents no device uses any more. Deleted files go to your cloud app's trash.
+
 ## Privacy and safety
 
-- **Read-only for your agent folders.** The only file AgentsDotSync writes is its own settings file
-  (`~/.config/agentsdotsync/settings.json`, readable only by you); its cache lives in `~/.cache/agentsdotsync`.
+- **Read-only for your agent folders, except when you sync.** Viewing never changes them. Sync writes into them only
+  when you sync (or the background sync you installed does), always with a backup first, and never deletes. Besides
+  that, AgentsDotSync writes its own settings file (`~/.config/agentsdotsync/settings.json`, readable only by you),
+  its cache in `~/.cache/agentsdotsync`, and, once set up, the `AgentsDotSync` folder in your cloud folder.
 - **Secrets stay hidden.** Login files (`.credentials.json`, `*.key`, `.env`, …) are never opened. Values that
   look like keys or tokens, environment variables, MCP server env and headers, values after flags like
   `--api-key`, and account details are masked before anything reaches the browser. There is no "reveal" button.
@@ -58,17 +96,24 @@ profile folders, and env names whose values may be shown. Press **Reload from fi
 
 ```
 agentsdotsync [--port 4417] [--profile <dir>] [--no-open]
+adsync sync [--preview] [--profile <dir>] [--json]
+adsync daemon
+adsync daemon install [--dry-run] | uninstall | status [--json]
 ```
 
 - `--profile <dir>` shows that folder instead of the detected profiles (repeatable).
 - `--no-open` prints the link without opening the browser.
+- `adsync sync` syncs once: it shows what would change and applies it when there are no conflicts (exit code 2 when
+  there are). `--preview` only shows.
+- `adsync daemon` runs background sync in the terminal; `install` runs it at login, `uninstall` removes it, `status`
+  shows whether it runs, its last run, what needs you, and the end of its log. `--dry-run` shows the files and
+  commands without changing anything.
 
 ## Roadmap
 
-1. **Viewer** (this release): read-only UI for Claude Code.
-2. **Cloud sync**: your setup and finished sessions synced through Google Drive or Dropbox, with merging instead
-   of overwriting and a "this session is open on another device" lock.
-3. **Profiles**: create and manage Claude Code profiles (work, personal…) from the UI.
+1. **Viewer** ✓ read-only UI for Claude Code.
+2. **Cloud sync** ✓ setup and sessions synced through a cloud folder, encrypted, with merging and backups.
+3. **Profiles** (next): create and manage Claude Code profiles (work, personal…) from the UI.
 4. **More agents**: Codex (`~/.codex`) and Gemini CLI (`~/.gemini`).
 
 ### Insights backlog
