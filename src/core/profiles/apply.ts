@@ -98,7 +98,11 @@ function guard(a: Action, al: Allowed, e: ProfilesEnv) {
     case 'write-file':
       if (n(a.path) === al.registryPath) return
       if (inShimDir(a.path)) {
-        assertNotClaude(a.path)
+        try {
+          assertNotClaude(a.path)
+        } catch (err) {
+          no((err as Error).message)
+        }
         if (!a.content.includes(SHIM_MARKER)) no(`${a.path}: command files must carry the "${SHIM_MARKER}" marker`)
         return
       }
@@ -199,6 +203,18 @@ class Recorder {
   push(e: Entry) {
     this.entries.push(e)
   }
+  /** Creates a folder and its missing parents, recording each one so undo removes them (when empty). */
+  async ensureDir(dir: string) {
+    const missing: string[] = []
+    for (let d = dir; !(await lstat(d).catch(() => null)); d = path.dirname(d)) {
+      missing.unshift(d)
+      if (path.dirname(d) === d) break
+    }
+    for (const d of missing) {
+      await mkdir(d)
+      this.entries.push({ t: 'mkdir', path: d })
+    }
+  }
   async save(id: string) {
     await atomicWrite(path.join(this.dir, 'manifest.json'), JSON.stringify({ id, entries: this.entries } satisfies Manifest, null, 2) + '\n', 0o600)
   }
@@ -266,10 +282,7 @@ export async function applyChangeSet(cs: ChangeSet & { removedMcpAfter?: Record<
     for (const a of actions) {
       switch (a.kind) {
         case 'mkdir': {
-          if (!(await stat(a.path).catch(() => null))) {
-            await mkdir(a.path, { recursive: true })
-            rec.push({ t: 'mkdir', path: a.path })
-          }
+          await rec.ensureDir(a.path)
           break
         }
         case 'write-file': {
@@ -288,6 +301,7 @@ export async function applyChangeSet(cs: ChangeSet & { removedMcpAfter?: Record<
           } else if (normDir(pp.dirname(a.path), e.os) === al.shimDir && (await lstat(a.path).catch(() => null)) && !isAppShim(a.path)) {
             throw new PathNotAllowedError(`${a.path} was not made by AgentsDotSync; it is never overwritten`)
           }
+          await rec.ensureDir(path.dirname(a.path))
           const entry = await rec.before(a.path)
           entry.registry = isRegistry || undefined
           await writeKeepingMode(a.path, content, entry, a.mode ?? 0o644)
@@ -360,7 +374,7 @@ export async function applyChangeSet(cs: ChangeSet & { removedMcpAfter?: Record<
             entry.pathLine = a.line!
             const eol = text.includes('\r\n') ? '\r\n' : '\n'
             const sep = text === '' || text.endsWith('\n') ? '' : eol
-            await mkdir(pp.dirname(a.file!), { recursive: true })
+            await rec.ensureDir(pp.dirname(a.file!))
             await writeKeepingMode(a.file!, `${text}${sep}${a.line}${eol}`, entry, 0o644)
           } else if (a.how === 'user-path') {
             const before = await appendUserPath(a.dir, e)
