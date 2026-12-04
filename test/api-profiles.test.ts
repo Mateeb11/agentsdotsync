@@ -138,6 +138,7 @@ describe.skipIf(IS_WIN)('profiles API', () => {
     expect(r.json.comparison.new.configDir).toBe(path.join(home, '.claude-work'))
     expect(r.json.comparison.notes.join(' ')).toMatch(/claude` function/)
     expect(r.json.newCommand).toMatchObject({ command: 'claude-work', runs: 'ads work', file: '~/.local/bin/claude-work' })
+    expect(r.json.keptAsIs.map((k: { name: string }) => k.name)).toEqual(expect.arrayContaining(['claude-yolo', 'claude-me', 'claude']))
     const groups = r.json.changeSet.actions.map((a: { group: string }) => a.group)
     expect(groups).toEqual(expect.arrayContaining(['registry', 'commands', 'shell']))
     expect(groups).not.toContain('path') // ~/.local/bin is on PATH already
@@ -191,6 +192,8 @@ describe.skipIf(IS_WIN)('profiles API', () => {
     const manage = await req('/api/profiles/manage')
     expect(manage.json.profiles.map((p: { profile: { name: string } }) => p.profile.name)).toEqual(['personal', 'work'])
     expect(manage.json.lastChange.title).toMatch(/Adopt claude-work/)
+    expect(Array.isArray(manage.json.beforeStart)).toBe(true)
+    expect(manage.json.profiles[1].beforeStart).toEqual(expect.any(Array))
 
     const u = await req('/api/profiles/undo', 'POST', {})
     expect(u.status).toBe(200)

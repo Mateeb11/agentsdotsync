@@ -18,6 +18,7 @@ import { applyChangeSet, lastChange, PathNotAllowedError, PlanError, rememberPla
 import { describeAction } from '../core/profiles/cli.js'
 import { detectSetup, existingCommandNames, loginPresence, openSessionCount, readRcDefinitions, type DetectedFolder } from '../core/profiles/detect.js'
 import { doctor } from '../core/profiles/doctor.js'
+import { stepsFor } from '../core/profiles/before-start.js'
 import { buildLaunch, checkLaunch, ProfileNotFoundError } from '../core/profiles/launcher.js'
 import { mcpMatrix, planMcpAcrossProfiles, planMcpRemove, readMcpServers, removedMcpOf, type McpCopyRequest, planMcpCopy } from '../core/profiles/mcp.js'
 import { displayPath, expandConfigDir, isPrimaryConfigDir, normDir, onPath, pathFor, profilesEnv, shimDir, defaultRcFile, type ProfilesEnv } from '../core/profiles/paths.js'
@@ -40,7 +41,7 @@ import { compareSettings, openSessionsByProfile, planSettingsAcrossProfiles, Pro
 import { pathEntryAction, ShimNameError, shimPaths, shimFiles } from '../core/profiles/shims.js'
 import { createHereEntry, exportProfiles, profilesBackupStatus, readProfilesStatus } from '../core/profiles/sync-profiles.js'
 import { planSwitchSession, SESSION_ID } from '../core/profiles/switch-session.js'
-import type { AccountType, Action, AppliedChange, ChangeSet, HealthItem, ProfileView, Registry, RegistryProfile, ShareItem } from '../core/profiles/types.js'
+import type { AccountType, Action, BeforeStartStep, AppliedChange, ChangeSet, HealthItem, ProfileView, Registry, RegistryProfile, ShareItem } from '../core/profiles/types.js'
 
 export interface ProfilesRouteContext {
   settings: () => Settings
@@ -311,7 +312,7 @@ export function registerProfilesRoutes(app: Hono, ctx: ProfilesRouteContext) {
       const health = await doctor(e, det)
       const backup = await profilesBackupStatus(e.cacheDir)
       const byDir = new Map(detFolders.map((f) => [normDir(f.path, e.os), f]))
-      const profiles: (ProfileView & { dir: string; storedDir: string; commandOnPath: boolean })[] = []
+      const profiles: (ProfileView & { dir: string; storedDir: string; commandOnPath: boolean; beforeStart: BeforeStartStep[]; beforeStartOwn: boolean })[] = []
       for (const p of reg?.profiles ?? []) {
         const dir = expandConfigDir(p.config_dir, e.home, e.os)
         const primary = isPrimaryConfigDir(p.config_dir, e.home, e.os)
@@ -332,6 +333,8 @@ export function registerProfilesRoutes(app: Hono, ctx: ProfilesRouteContext) {
           dir: d(dir),
           storedDir: p.config_dir,
           commandOnPath: !!p.command && shimPaths(p.command, e).some((s) => existsSync(s)),
+          beforeStart: reg ? stepsFor(reg, p) : [],
+          beforeStartOwn: Array.isArray(p.before_start),
         })
       }
       const managedDirs = new Set((reg?.profiles ?? []).map((p) => normDir(expandConfigDir(p.config_dir, e.home, e.os), e.os)))
@@ -361,6 +364,7 @@ export function registerProfilesRoutes(app: Hono, ctx: ProfilesRouteContext) {
         registryExists: r.exists,
         registryErrors: r.errors,
         profiles,
+        beforeStart: Array.isArray(reg?.before_start) ? reg.before_start : [],
         adoptable,
         folders,
         ignored,
@@ -592,6 +596,7 @@ export function registerProfilesRoutes(app: Hono, ctx: ProfilesRouteContext) {
         comparison,
         oldCommand: cand.definition.text,
         newCommand: { command: profile.command, runs: `ads ${profile.name}`, file: shim ? d(shim.path) : null, content: shim ? redactText(shim.content) : null },
+        keptAsIs: plan.keptAsIs.map((k) => ({ ...k, file: d(k.file) })),
         changeSet: view,
       })
     } catch (err) {
