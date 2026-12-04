@@ -71,8 +71,67 @@ describe('service files', () => {
     expect(r.commands).toContainEqual(['systemctl', '--user', 'enable', '--now', 'agentsdotsync.service'])
   })
 
-  it('Windows is reported as unsupported', async () => {
-    const env = envFor('win32')
+  it('Windows Task Scheduler (dry run): hidden launcher, logon task XML, schtasks commands; nothing written or run', async () => {
+    const f = fakeExec()
+    const env = envFor('win32', { exec: f.exec, nodePath: 'C:\\Program Files\\nodejs\\node.exe', cliPath: 'C:\\ads & co\\dist\\cli.js' })
+    env.env = { USERNAME: 'alex', USERDOMAIN: 'PC', ADS_CACHE_DIR: 'C:\\c "q"' }
+    const r = await installDaemon({ dryRun: true, env })
+    expect(r.file).toBe(path.join(env.home, 'AppData', 'Roaming', 'AgentsDotSync', 'adsync-daemon.vbs'))
+    // node + cli + daemon run hidden (window style 0) and waited for; crash output to its own file, not the log
+    const consoleLog = path.join(path.dirname(daemonLogFile(env.cacheDir)), 'daemon-console.log')
+    expect(r.content).toContain(`WScript.Quit sh.Run("cmd.exe /d /c """"C:\\Program Files\\nodejs\\node.exe"" ""C:\\ads & co\\dist\\cli.js"" daemon >> ""${consoleLog}"" 2>&1""", 0, True)`)
+    expect(r.content).toContain('sh.Environment("Process")("ADS_CACHE_DIR") = "C:\\c ""q"""')
+    const xmlFile = path.join(env.home, 'AppData', 'Roaming', 'AgentsDotSync', 'adsync-daemon-task.xml')
+    expect(r.also).toEqual([{ file: xmlFile, content: expect.any(String) }])
+    const xml = r.also![0]!.content
+    expect(xml).toMatch(/<LogonTrigger>\s*<Enabled>true<\/Enabled>\s*<UserId>PC\\alex<\/UserId>/)
+    expect(xml).toContain('<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>')
+    expect(xml).toContain('<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>')
+    expect(xml).toContain(`<Command>wscript.exe</Command>\n      <Arguments>//B //NoLogo "${r.file}"</Arguments>`)
+    expect(r.commands).toEqual([
+      ['schtasks', '/End', '/TN', 'AgentsDotSync'],
+      ['schtasks', '/Create', '/TN', 'AgentsDotSync', '/XML', xmlFile, '/F'],
+      ['schtasks', '/Run', '/TN', 'AgentsDotSync'],
+    ])
+    expect(f.calls).toEqual([])
+    expect(existsSync(r.file)).toBe(false)
+    expect(existsSync(xmlFile)).toBe(false)
+  })
+
+  it('Windows install / status / uninstall with injected schtasks', async () => {
+    const f = fakeExec({ 'schtasks /End': 1 }) // not running yet: fine
+    const env = envFor('win32', { exec: f.exec })
+    env.cliPath = path.join(env.home, 'dist', 'cli.js')
+    write(env.cliPath, '// built\n')
+    const r = await installDaemon({ env })
+    expect(readFileSync(r.file, 'utf8')).toBe(r.content)
+    const xmlBytes = readFileSync(r.also![0]!.file)
+    expect([...xmlBytes.subarray(0, 2)]).toEqual([0xff, 0xfe]) // UTF-16 LE with a BOM, as schtasks /XML expects
+    expect(xmlBytes.subarray(2).toString('utf16le')).toBe(r.also![0]!.content.replace(/\n/g, '\r\n'))
+    expect(f.calls).toEqual(r.commands)
+    f.calls.length = 0
+    expect(await daemonStatus({ env })).toMatchObject({ supported: true, installed: true, loaded: true, running: false })
+    expect(f.calls).toEqual([['schtasks', '/Query', '/TN', 'AgentsDotSync', '/FO', 'LIST']])
+    f.calls.length = 0
+    expect(await uninstallDaemon({ env })).toMatchObject({ removed: true })
+    expect(f.calls).toEqual([
+      ['schtasks', '/End', '/TN', 'AgentsDotSync'],
+      ['schtasks', '/Delete', '/TN', 'AgentsDotSync', '/F'],
+    ])
+    expect(existsSync(r.file)).toBe(false)
+    expect(existsSync(r.also![0]!.file)).toBe(false)
+    expect((await daemonStatus({ env })).installed).toBe(false)
+  })
+
+  it('a failing schtasks /Create is reported', async () => {
+    const env = envFor('win32', { exec: fakeExec({ 'schtasks /Create': 1 }).exec })
+    env.cliPath = path.join(env.home, 'cli.js')
+    write(env.cliPath, '')
+    await expect(installDaemon({ env })).rejects.toThrow(/schtasks \/Create .* failed/)
+  })
+
+  it('other systems are reported as unsupported', async () => {
+    const env = envFor('freebsd')
     await expect(installDaemon({ dryRun: true, env })).rejects.toBeInstanceOf(DaemonUnsupportedError)
     expect((await daemonStatus({ env })).supported).toBe(false)
   })

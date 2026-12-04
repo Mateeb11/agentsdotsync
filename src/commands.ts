@@ -106,6 +106,7 @@ export async function daemonCommand(sub: string | undefined, opts: { dryRun?: bo
         if (opts.dryRun) {
           io.out(`Would write ${r.file}:\n`)
           io.out(r.content)
+          for (const a of r.also ?? []) io.out(`Would write ${a.file}:\n\n${a.content}`)
           io.out('Then run:')
           for (const c of r.commands) io.out(`  ${c.join(' ')}`)
         } else {

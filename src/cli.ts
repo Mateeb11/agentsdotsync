@@ -31,7 +31,8 @@ Usage: agentsdotsync [options]            Start the local UI (short: adsync)
                                          Sync once: show what would change; without --preview, apply it
                                          when there are no conflicts (exit code 2 when there are)
        adsync daemon                     Run background sync in the foreground (Ctrl+C to stop)
-       adsync daemon install [--dry-run] Run background sync at login (macOS launchd, Linux systemd)
+       adsync daemon install [--dry-run] Run background sync at login (macOS launchd, Linux systemd,
+                                         Windows Task Scheduler)
        adsync daemon uninstall           Stop it and remove it
        adsync daemon status [--json]     Installed? Running? Last run, what needs you, log
 
