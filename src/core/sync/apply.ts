@@ -11,6 +11,8 @@ import { randomBytes } from 'node:crypto'
 import { chmod, copyFile, mkdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { Profile } from '../provider.js'
+import { isSecretPath } from '../providers/claude/classify.js'
+import { redactJson, redactText } from '../redact.js'
 import { CHUNK_SIZE, sha256 } from './chunks.js'
 import {
   type DeviceInfo,
@@ -187,6 +189,43 @@ async function resolveStaleTails(ctx: ProfileContext, lists: DeviceLists, stale:
   }
 }
 
+/** Conflicting versions up to this size carry their (redacted) text, so the Sync page can show a line diff. */
+export const CONFLICT_TEXT_LIMIT = 200 * 1024
+
+/** Text to show for one version of a file: null for secret files, large or binary content. Redacted like the viewer. */
+export function conflictText(rel: string, bytes: Uint8Array): string | null {
+  if (bytes.length > CONFLICT_TEXT_LIMIT || isSecretPath(rel)) return null
+  let text: string
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return null
+  }
+  if (text.includes('\0')) return null
+  if (rel.endsWith('.json')) {
+    try {
+      return JSON.stringify(redactJson(JSON.parse(text)), null, 2) + '\n'
+    } catch {
+      // not valid JSON: shown as text, like the viewer does
+    }
+  }
+  return redactText(text)
+}
+
+/** Adds `text` to every option of a conflict, or to none (any version too large, binary or not arrived). */
+async function addConflictTexts(ctx: ProfileContext, rel: string, local: LocalFile, options: ConflictOption[], remotes: RemoteVersion[], cache: Map<string, Buffer>): Promise<void> {
+  if (isSecretPath(rel) || options.some((o) => o.size > CONFLICT_TEXT_LIMIT)) return
+  const texts: string[] = []
+  for (const o of options) {
+    const r = o.source === 'local' ? null : remotes.find((x) => x.device.id === o.source)
+    const bytes = o.source === 'local' ? await local.read().catch(() => null) : r ? await fetchEntry(ctx.storage, ctx.cloud, r.entry, ctx.key, cache).catch(() => null) : null
+    const text = bytes && conflictText(rel, bytes)
+    if (text == null) return
+    texts.push(text)
+  }
+  options.forEach((o, i) => (o.text = texts[i]))
+}
+
 const remoteVersions = (lists: DeviceLists, stale: Map<string, number>): Map<string, RemoteVersion[]> => {
   const out = new Map<string, RemoteVersion[]>()
   for (const l of lists.lists) {
@@ -258,6 +297,7 @@ export async function previewProfile(ctx: ProfileContext): Promise<ProfilePlan> 
     }
     if (claimed.has(rel)) continue // a fork copy we're already writing here
     if (d.type === 'conflict') {
+      await addConflictTexts(ctx, rel, local!, d.options, rs, plan.cache)
       plan.conflicts.push({
         id: `${P}:${name}`,
         profile: P,

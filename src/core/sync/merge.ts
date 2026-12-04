@@ -39,6 +39,8 @@ export interface ConflictOption {
   sha256: string
   size: number
   mtimeMs: number
+  /** Redacted text of this version, for small text files (see conflictTexts in apply.ts). */
+  text?: string
 }
 
 export type Decision =

@@ -475,7 +475,7 @@ export interface ConflictOption {
   sha256: string
   size: number
   mtimeMs: number
-  /** Text content, when the preview carries it (not yet). */
+  /** Redacted text, for small text files (≤ 200 KB, UTF-8) whose versions can be compared line by line. */
   text?: string
 }
 

@@ -650,7 +650,10 @@ function Conflicts({ items, choices, stale, onChoose }: { items: SyncConflict[];
       <ul className="divide-y border-t">
         {items.map((c) => {
           const chosen = choices[c.id] ?? c.selected
-          const texts = c.options.filter((o) => typeof o.text === 'string')
+          // this computer's version against the chosen one (or the first other one when this computer's is chosen)
+          const withText = c.options.filter((o) => typeof o.text === 'string')
+          const mine = withText.find((o) => o.source === 'local')
+          const other = withText.find((o) => o.source !== 'local' && o.source === chosen) ?? withText.find((o) => o.source !== 'local')
           return (
             <li key={c.id} className="space-y-2 px-3 py-2">
               <NameCell name={c.name} profile={c.profile} extra={stale.get(`${c.profile}:${c.name}`)} />
@@ -659,8 +662,8 @@ function Conflicts({ items, choices, stale, onChoose }: { items: SyncConflict[];
                   <ConflictChoice key={o.source} option={o} checked={chosen === o.source} onClick={() => onChoose(c.id, o.source)} />
                 ))}
               </div>
-              {texts.length === 2 ? (
-                <Diff a={texts[0]!.text!} b={texts[1]!.text!} aLabel={texts[0]!.deviceName} bLabel={texts[1]!.deviceName} />
+              {mine && other ? (
+                <Diff a={mine.text!} b={other.text!} aLabel={mine.deviceName} bLabel={other.deviceName} />
               ) : (
                 <p className="text-xs text-muted-foreground">The version not kept stays in the cloud folder's history, and local files are backed up before they change.</p>
               )}
@@ -694,8 +697,9 @@ function ConflictChoice({ option, checked, onClick }: { option: ConflictOption; 
 
 /** A small line diff (longest common subsequence), for text versions when the preview carries them. */
 function Diff({ a, b, aLabel, bLabel }: { a: string; b: string; aLabel: string; bLabel: string }) {
-  const x = a.split('\n').slice(0, 400)
-  const y = b.split('\n').slice(0, 400)
+  const lines = (t: string) => t.replace(/\n$/, '').split('\n').slice(0, 400)
+  const x = lines(a)
+  const y = lines(b)
   const dp = Array.from({ length: x.length + 1 }, () => new Array<number>(y.length + 1).fill(0))
   for (let i = x.length - 1; i >= 0; i--) for (let j = y.length - 1; j >= 0; j--) dp[i]![j] = x[i] === y[j] ? dp[i + 1]![j + 1]! + 1 : Math.max(dp[i + 1]![j]!, dp[i]![j + 1]!)
   const out: { t: ' ' | '-' | '+'; s: string }[] = []
