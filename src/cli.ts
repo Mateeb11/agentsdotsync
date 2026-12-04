@@ -69,7 +69,8 @@ async function serve() {
   })
 
   server.on('listening', () => {
-    console.log(`\n  AgentsDotSync is running (read-only)\n\n  Open: ${url}\n  Settings: ${settingsFile()}\n\n  Press Ctrl+C to stop.\n`)
+    const mode = settings.cloud.mode === 'folder' ? 'read-only; sync writes only with backups' : 'read-only'
+    console.log(`\n  AgentsDotSync is running (${mode})\n\n  Open: ${url}\n  Settings: ${settingsFile()}\n\n  Press Ctrl+C to stop.\n`)
     if (openBrowser) {
       const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open'
       execFile(cmd, [url], () => {})
