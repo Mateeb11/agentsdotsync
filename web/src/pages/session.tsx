@@ -11,6 +11,7 @@ import { AgentsTab } from '@/components/agent-graph/agents-tab'
 import { useAgentLinks, useSessionAgents } from '@/components/agent-graph/use-agents'
 import { SessionTools } from '@/components/tool-usage'
 import { OpenInMenu } from '@/components/open-in-menu'
+import { CopyToProfileButton } from '@/components/profiles/copy-to-profile'
 import { LiveBadge, SyncBadge } from '@/components/status-badges'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -124,6 +125,7 @@ export function SessionPage() {
             <Button size="sm" variant="secondary" onClick={copyResume}>
               <Copy className="size-3.5" /> Copy
             </Button>
+            {!liveMode && <CopyToProfileButton dir={dir} id={s.id} root={profile.root} />}
           </div>
         </CardContent>
       </Card>
