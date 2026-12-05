@@ -25,6 +25,8 @@ const { values, positionals } = parseArgs({
     json: { type: 'boolean', default: false },
     yes: { type: 'boolean', short: 'y', default: false },
     ignore: { type: 'string', multiple: true },
+    cwd: { type: 'string' },
+    terminal: { type: 'string' },
     help: { type: 'boolean', short: 'h', default: false },
   },
 })
@@ -53,6 +55,8 @@ Profiles (several Claude Code accounts side by side):
                                          Manage a hand-written alias here (old lines commented out, not deleted)
        adsync profile add | edit <profile> | remove <profile> [--dry-run] [--yes]
        adsync profile undo               Undo the last profile change
+       adsync start <profile> [--cwd <dir>] [--terminal cmux|ghostty|iterm|terminal]
+                                         Open a new terminal in <dir> (default: here) running that profile
 
 Options:
   --port <n>        Port on 127.0.0.1 (default from settings, else 4417)
@@ -68,6 +72,9 @@ if (command === 'sync') {
 } else if (command === 'profile' || command === 'profiles') {
   const { profileCommand } = await import('./core/profiles/cli.js')
   process.exitCode = await profileCommand(sub, positionals.slice(2), { dryRun: values['dry-run'], yes: values.yes, json: values.json, ignore: values.ignore })
+} else if (command === 'start') {
+  const { startCommand } = await import('./core/glance/terminals.js')
+  process.exitCode = await startCommand(sub, { cwd: values.cwd, terminal: values.terminal })
 } else if (command === 'daemon') {
   process.exitCode = await daemonCommand(sub, { dryRun: values['dry-run'], json: values.json })
 } else if (command) {

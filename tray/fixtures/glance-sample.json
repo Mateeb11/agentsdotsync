@@ -1,0 +1,85 @@
+{
+  "version": 2,
+  "generatedAt": "2026-12-05T10:00:00.000Z",
+  "pid": 4242,
+  "socket": "/Users/me/.cache/agentsdotsync/ctl.sock",
+  "device": "my-mac",
+  "profiles": [
+    {
+      "name": "personal",
+      "command": "claude",
+      "primary": true,
+      "managed": true,
+      "startCommand": "ads personal",
+      "configDir": "~/.claude",
+      "account": { "type": "claude-ai" },
+      "openSessions": 2,
+      "openProjects": ["agentsdotsync", "notes"],
+      "lastUsed": 1764928800000,
+      "loginFound": true,
+      "health": "ok",
+      "recentProjects": [
+        { "path": "/Users/me/Projects/agentsdotsync", "name": "agentsdotsync", "lastUsed": 1764928800000 },
+        { "path": "/Users/me/notes", "name": "notes", "lastUsed": 1764925200000 }
+      ],
+      "today": {
+        "tokens": { "input": 12000, "output": 3400, "cacheRead": 1200000, "cacheWrite": 45000 },
+        "total": 1260400,
+        "costUSD": 3.217
+      },
+      "week": {
+        "tokens": { "input": 90000, "output": 21000, "cacheRead": 8100000, "cacheWrite": 300000 },
+        "total": 8511000,
+        "costUSD": 21.5
+      }
+    },
+    {
+      "name": "work",
+      "command": "claude-work",
+      "primary": false,
+      "managed": true,
+      "startCommand": "ads work",
+      "configDir": "~/.claude-work",
+      "account": { "type": "vertex", "project": "my-gcp-project" },
+      "openSessions": 0,
+      "openProjects": [],
+      "lastUsed": null,
+      "loginFound": null,
+      "health": "warn",
+      "recentProjects": [],
+      "today": { "tokens": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 }, "total": 0, "costUSD": 0 },
+      "week": { "tokens": { "input": 500, "output": 250, "cacheRead": 0, "cacheWrite": 0 }, "total": 750, "costUSD": 0.01 }
+    }
+  ],
+  "sync": {
+    "configured": true,
+    "state": "idle",
+    "daemonRunning": true,
+    "lastRunAt": "2026-12-05T09:55:00.000Z",
+    "lastOutcome": "applied",
+    "lastAppliedAt": "2026-12-05T09:55:00.000Z",
+    "nextRunAt": "2026-12-05T10:05:00.000Z",
+    "conflicts": 1,
+    "errors": []
+  },
+  "usage": {
+    "today": {
+      "tokens": { "input": 12000, "output": 3400, "cacheRead": 1200000, "cacheWrite": 45000 },
+      "total": 1260400,
+      "costUSD": 3.217
+    },
+    "week": {
+      "tokens": { "input": 90500, "output": 21250, "cacheRead": 8100000, "cacheWrite": 300000 },
+      "total": 8511750,
+      "costUSD": 21.51
+    },
+    "showCost": true
+  },
+  "attention": [
+    { "level": "error", "kind": "sync-conflicts", "message": "1 sync conflict needs a decision.", "page": "/sync" },
+    { "level": "warn", "kind": "login-missing", "message": "Profile work has no login yet.", "profile": "work", "page": "/profiles" }
+  ],
+  "terminals": { "available": ["cmux", "ghostty", "terminal"], "chosen": "cmux" },
+  "ui": { "running": false, "url": null },
+  "futureField": { "ignored": true }
+}

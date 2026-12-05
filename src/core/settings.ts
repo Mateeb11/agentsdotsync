@@ -9,6 +9,7 @@ import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { configDir } from './index-cache.js'
+import type { TerminalId } from './glance/types.js'
 import { detectCloudFolders } from './sync/folders.js'
 
 export const SETTINGS_VERSION = 1
@@ -83,6 +84,9 @@ export interface Settings {
     autoSync: boolean
     profileMap: Record<string, string> // this machine: cloud profile → local profile
   }
+  tray: {
+    terminal: 'auto' | TerminalId // this machine: where the menu bar's "Start" opens Claude
+  }
   /** When each setting last changed ("section.key" → ISO time), for merging settings between devices. Not editable. */
   _changed: Record<string, string>
 }
@@ -115,6 +119,7 @@ export const DEFAULTS: Settings = {
   privacy: { secretFilePatterns: [], secretTextPatterns: [], safeEnvNames: [] },
   dismissed: { attention: [], mcpServers: [], skills: [] },
   cloud: { mode: 'none', folder: '', deviceName: defaultDeviceName(), autoSync: false, profileMap: {} },
+  tray: { terminal: 'auto' },
   _changed: {},
 }
 
@@ -122,7 +127,7 @@ type Section = Exclude<keyof Settings, 'version' | '_changed'>
 type Path = `${Section}.${string}`
 
 /** Settings that only apply to this machine; everything else follows the user to other devices (Phase 2). */
-export const MACHINE_ONLY: Path[] = ['ui.lastProfile', 'general.openBrowser', 'general.port', 'openIn.order', 'openIn.hidden', 'openIn.custom', 'profiles.extraFolders', 'cloud.folder', 'cloud.deviceName', 'cloud.profileMap']
+export const MACHINE_ONLY: Path[] = ['ui.lastProfile', 'general.openBrowser', 'general.port', 'openIn.order', 'openIn.hidden', 'openIn.custom', 'profiles.extraFolders', 'cloud.folder', 'cloud.deviceName', 'cloud.profileMap', 'tray.terminal']
 
 /** Settings that widen access: editable in the file only, never through the API. */
 export const FILE_ONLY: Path[] = ['openIn.custom', 'profiles.extraFolders', 'privacy.safeEnvNames']
@@ -194,6 +199,7 @@ const RULES: { [S in Section]: { [K in keyof Settings[S]]: (v: unknown) => boole
   privacy: { secretFilePatterns: validRegexes, secretTextPatterns: validRegexes, safeEnvNames: strings(100) },
   dismissed: { attention: strings(500), mcpServers: strings(200), skills: strings(200) },
   cloud: { mode: oneOf('none', 'folder'), folder, deviceName, autoSync: bool, profileMap },
+  tray: { terminal: oneOf('auto', 'cmux', 'ghostty', 'iterm', 'terminal') },
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
