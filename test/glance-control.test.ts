@@ -9,6 +9,9 @@ import { openFullUi } from '../src/core/glance/open-ui.js'
 import type { ControlResponse } from '../src/core/glance/types.js'
 import type { ExecFn } from '../src/core/profiles/paths.js'
 
+// Menu bar features are macOS-only for now (Unix sockets, /tmp, app bundles): not run on Windows.
+const IS_WIN = process.platform === 'win32'
+
 const servers: ControlServer[] = []
 const dirs: string[] = []
 afterEach(async () => {
@@ -47,7 +50,7 @@ function raw(p: string, text: string, n: number): Promise<ControlResponse[]> {
   })
 }
 
-describe('control socket', () => {
+describe.skipIf(IS_WIN)('control socket', () => {
   it('answers ping by default and runs handlers; socket is 0600', async () => {
     const s = await start({ snapshot: async () => ({ version: 2 }), refresh: async () => undefined })
     expect(statSync(s.path).mode & 0o777).toBe(0o600)
@@ -161,7 +164,7 @@ describe('control socket', () => {
   })
 })
 
-describe('openFullUi', () => {
+describe.skipIf(IS_WIN)('openFullUi', () => {
   const KEY = 'k'.repeat(32)
   const fakes = (upAfter: number) => {
     let fetches = 0

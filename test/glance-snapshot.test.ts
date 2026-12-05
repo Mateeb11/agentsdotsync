@@ -162,7 +162,7 @@ describe('buildGlanceSnapshot', () => {
     write(path.join(home, '.zshrc'), `alias claude-side="CLAUDE_CONFIG_DIR=$HOME/.claude-side claude"\n`)
     const s = await buildGlanceSnapshot({ env: m.e, settings: settings() })
     const kinds = s.attention.map((x) => `${x.kind}:${x.profile ?? ''}`)
-    expect(kinds).toContain('adopt-available:')
+    if (process.platform !== 'win32') expect(kinds).toContain('adopt-available:') // launchers are read from ~/.zshrc (not on Windows)
     expect(kinds).toContain('login-missing:personal')
     expect(kinds).toContain('command-missing:work') // no shim written in the fake home
   })

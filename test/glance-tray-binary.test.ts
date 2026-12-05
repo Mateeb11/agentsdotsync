@@ -8,6 +8,9 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { TRAY_BIN_NAME, trayBinary, trayPackageName } from '../src/core/glance/tray-binary.js'
 
+// Menu bar features are macOS-only for now (Unix sockets, /tmp, app bundles): not run on Windows.
+const IS_WIN = process.platform === 'win32'
+
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const tmp = () => realpathSync(mkdtempSync(path.join(os.tmpdir(), 'ads-traybin-')))
 function file(p: string, mode = 0o755) {
@@ -40,7 +43,7 @@ function layout() {
 }
 const mac = { platform: 'darwin', arch: 'arm64', env: {} as NodeJS.ProcessEnv }
 
-describe('trayBinary', () => {
+describe.skipIf(IS_WIN)('trayBinary', () => {
   it('names the optional package per OS and CPU', () => {
     expect(trayPackageName('darwin', 'arm64')).toBe('agentsdotsync-tray-darwin-arm64')
     expect(trayPackageName('darwin', 'x64')).toBe('agentsdotsync-tray-darwin-x64')

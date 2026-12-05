@@ -7,6 +7,9 @@ import { describe, expect, it } from 'vitest'
 import type { ExecFn, ExecResult } from '../src/core/profiles/paths.js'
 import { detectTerminals, launchInTerminal, LaunchError, resolveStartCommand, shq, START_COMMAND_RE } from '../src/core/glance/terminals.js'
 
+// Menu bar features are macOS-only for now (Unix sockets, /tmp, app bundles): not run on Windows.
+const IS_WIN = process.platform === 'win32'
+
 const HOME = '/Users/test'
 const CMUX = '/Applications/cmux.app'
 const CMUX_CLI = `${CMUX}/Contents/Resources/bin/cmux`
@@ -36,7 +39,7 @@ function fakeExec(replies: Record<string, Reply | Reply[]> = {}) {
 }
 const base = { home: HOME, exists: allExist, sleep: async () => {} }
 
-describe('detectTerminals', () => {
+describe.skipIf(IS_WIN)('detectTerminals', () => {
   it('lists installed terminals in preference order; Terminal.app always', () => {
     expect(detectTerminals({ platform: 'darwin', home: HOME, exists: allExist })).toEqual({ available: ['cmux', 'ghostty', 'iterm', 'terminal'], chosen: 'cmux' })
     expect(detectTerminals({ platform: 'darwin', home: HOME, exists: () => false })).toEqual({ available: ['terminal'], chosen: 'terminal' })
@@ -57,7 +60,7 @@ describe('detectTerminals', () => {
   })
 })
 
-describe('launchInTerminal: input checks', () => {
+describe.skipIf(IS_WIN)('launchInTerminal: input checks', () => {
   it('only runs profile start commands', async () => {
     for (const ok of ['ads work', 'ads my-2', 'claude', 'claude-work', 'claude-a.b_c']) expect(START_COMMAND_RE.test(ok)).toBe(true)
     const dir = tmp()
@@ -79,7 +82,7 @@ describe('launchInTerminal: input checks', () => {
   })
 })
 
-describe('launchInTerminal: Terminal.app and iTerm', () => {
+describe.skipIf(IS_WIN)('launchInTerminal: Terminal.app and iTerm', () => {
   it('passes "cd <dir> && <cmd>" to AppleScript as an argument, quoted for the shell', async () => {
     for (const name of NASTY) {
       const dir = path.join(tmp(), name)
@@ -110,7 +113,7 @@ describe('launchInTerminal: Terminal.app and iTerm', () => {
   })
 })
 
-describe('launchInTerminal: Ghostty', () => {
+describe.skipIf(IS_WIN)('launchInTerminal: Ghostty', () => {
   it('Ghostty 1.3+: a new tab through AppleScript with the folder and the command as initial input', async () => {
     const dir = path.join(tmp(), NASTY[2])
     mkdirSync(dir)
@@ -145,7 +148,7 @@ describe('launchInTerminal: Ghostty', () => {
   })
 })
 
-describe('launchInTerminal: cmux', () => {
+describe.skipIf(IS_WIN)('launchInTerminal: cmux', () => {
   const WIN = '14356EF2-D656-4130-9451-C57EDAFBBAD5'
 
   it('inside cmux: new workspace in the caller window, focused', async () => {
@@ -223,7 +226,7 @@ describe('launchInTerminal: cmux', () => {
   })
 })
 
-describe('resolveStartCommand', () => {
+describe.skipIf(IS_WIN)('resolveStartCommand', () => {
   const registry = (home: string) => {
     const file = path.join(home, '.claude-profiles.json')
     writeFileSync(

@@ -18,6 +18,9 @@ import { daemonEnv, type DaemonEnv, type Exec } from '../src/core/sync/daemon-in
 import type { SyncEngine } from '../src/core/sync/engine.js'
 import { fakeMachine, tmpDir } from './profiles-helpers.js'
 
+// Menu bar features are macOS-only for now (Unix sockets, /tmp, app bundles): not run on Windows.
+const IS_WIN = process.platform === 'win32'
+
 const cleanups: (() => Promise<void> | void)[] = []
 afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c()
@@ -51,7 +54,7 @@ const until = async (f: () => boolean | Promise<boolean>, ms = 3000) => {
   throw new Error('timed out')
 }
 
-describe('glance host', () => {
+describe.skipIf(IS_WIN)('glance host', () => {
   it('serves snapshot (with host), syncNow through the given runner, and writes glance.json', async () => {
     const dir = cache()
     let calls = 0
@@ -103,7 +106,7 @@ function fakeEngine() {
   return { engine, release: () => open?.(), counts: () => ({ previews, applies }) }
 }
 
-describe('daemon sync now', () => {
+describe.skipIf(IS_WIN)('daemon sync now', () => {
   it('runs in the daemon loop (even with auto sync off), one at a time; "already syncing" while busy', async () => {
     const dir = cache()
     const f = fakeEngine()
@@ -196,7 +199,7 @@ function fakeSpawn() {
 
 const daemonControl = (dir: string): DaemonControl => ({ cacheDir: dir, log: new DaemonLog(path.join(dir, 'daemon.log')), syncNow: async () => ({ outcome: 'up-to-date' }) as RunResult })
 
-describe('daemon takes over from a standalone ads tray', () => {
+describe.skipIf(IS_WIN)('daemon takes over from a standalone ads tray', () => {
   it('stops the standalone host (SIGTERM), hosts the socket itself, and reopens the menu bar app it had', async () => {
     const dir = cache()
     const p = hostPaths(dir)
@@ -250,7 +253,7 @@ describe('daemon takes over from a standalone ads tray', () => {
 
 // ---- the supervisor ----
 
-describe('menu bar app supervisor', () => {
+describe.skipIf(IS_WIN)('menu bar app supervisor', () => {
   const sup = (dir: string, sp: ReturnType<typeof fakeSpawn>, lines: string[] = []) => {
     const s = superviseTrayApp({ bin: '/fake/agentsdotsync-tray', paths: hostPaths(dir), log: (l) => lines.push(l), spawn: sp.fn, backoffMs: [0, 0, 0] })
     cleanups.push(() => s.stop())
@@ -299,7 +302,7 @@ describe('menu bar app supervisor', () => {
 
 // ---- `ads tray` when the daemon hosts ----
 
-describe('ads tray with the daemon running', () => {
+describe.skipIf(IS_WIN)('ads tray with the daemon running', () => {
   /** A real, harmless process standing in for the app (`node`, idle), so tray.pid checks and SIGTERM are real. */
   function idleNodeSpawn() {
     const kids: ChildProcess[] = []
@@ -345,7 +348,7 @@ describe('ads tray with the daemon running', () => {
 
 // ---- `adsync tray install|uninstall` ----
 
-describe('adsync tray install / uninstall', () => {
+describe.skipIf(IS_WIN)('adsync tray install / uninstall', () => {
   function env(platform: NodeJS.Platform = 'darwin') {
     const calls: string[][] = []
     const exec: Exec = async (cmd, args) => {
