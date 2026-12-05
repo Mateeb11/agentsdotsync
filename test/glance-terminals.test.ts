@@ -111,21 +111,31 @@ describe('launchInTerminal: Terminal.app and iTerm', () => {
 })
 
 describe('launchInTerminal: Ghostty', () => {
-  it('runs the command in a login + interactive $SHELL that stays open', async () => {
+  it('Ghostty 1.3+: a new tab through AppleScript with the folder and the command as initial input', async () => {
     const dir = path.join(tmp(), NASTY[2])
     mkdirSync(dir)
     const { exec, calls } = fakeExec()
-    await launchInTerminal({ ...base, terminal: 'ghostty', cwd: dir, command: 'claude-work', env: { SHELL: '/opt/homebrew/bin/fish' }, exec })
-    expect(calls).toEqual([
-      ['open', ['-na', '/Applications/Ghostty.app', '--args', `--working-directory=${dir}`, '-e', '/opt/homebrew/bin/fish', '-l', '-i', '-c', `claude-work; exec '/opt/homebrew/bin/fish' -l`]],
-    ])
+    await launchInTerminal({ ...base, terminal: 'ghostty', cwd: dir, command: 'claude-work', exec })
+    expect(calls).toHaveLength(1)
+    const [cmd, args] = calls[0]
+    expect(cmd).toBe('osascript')
+    expect(args.slice(-2)).toEqual([dir, 'claude-work\n']) // folder and input reach AppleScript as data, never as code
+    expect(args.join('\n')).toContain('new tab in front window with configuration cfg')
   })
 
-  it('falls back to zsh for a missing or odd $SHELL', async () => {
+  it('older Ghostty (no AppleScript): a login + interactive $SHELL that stays open', async () => {
+    const dir = path.join(tmp(), NASTY[2])
+    mkdirSync(dir)
+    const { exec, calls } = fakeExec({ osascript: { code: 1, stderr: 'execution error' } })
+    await launchInTerminal({ ...base, terminal: 'ghostty', cwd: dir, command: 'claude-work', env: { SHELL: '/opt/homebrew/bin/fish' }, exec })
+    expect(calls[1]).toEqual(['open', ['-na', '/Applications/Ghostty.app', '--args', `--working-directory=${dir}`, '-e', '/opt/homebrew/bin/fish', '-l', '-i', '-c', `claude-work; exec '/opt/homebrew/bin/fish' -l`]])
+  })
+
+  it('older Ghostty: falls back to zsh for a missing or odd $SHELL', async () => {
     for (const SHELL of [undefined, 'zsh', '/bin/zsh; x']) {
-      const { exec, calls } = fakeExec()
+      const { exec, calls } = fakeExec({ osascript: { code: 1 } })
       await launchInTerminal({ ...base, terminal: 'ghostty', cwd: tmp(), command: 'ads work', env: { SHELL }, exec })
-      expect(calls[0][1].slice(4, 6)).toEqual(['-e', '/bin/zsh'])
+      expect(calls[1][1].slice(4, 6)).toEqual(['-e', '/bin/zsh'])
     }
   })
 
@@ -182,22 +192,33 @@ describe('launchInTerminal: cmux', () => {
     expect(calls.filter(([, a]) => a[0] === 'ping')).toHaveLength(5) // first + 1000/250
   })
 
-  it('refused by cmux socket access: opens the folder and warns', async () => {
-    const dir = tmp()
+  it('refused by cmux socket access: AppleScript opens a workspace and types the command', async () => {
+    const dir = path.join(tmp(), NASTY[1])
+    mkdirSync(dir)
     const { exec, calls } = fakeExec({ 'cmux ping': { code: 1, stderr: 'Error: Failed to write to socket (Broken pipe, errno 32)' } })
     const r = await launchInTerminal({ ...base, terminal: 'cmux', cwd: dir, command: 'ads work', env: {}, exec })
-    expect(calls).toEqual([
-      [CMUX_CLI, ['ping']],
-      ['open', ['-a', CMUX, dir]],
-    ])
-    expect(r.warning).toMatch(/type "ads work"/)
+    expect(r).toEqual({ terminal: 'cmux' })
+    expect(calls.map((c) => c[0])).toEqual([CMUX_CLI, 'osascript'])
+    const args = calls[1][1]
+    expect(args.slice(-2)).toEqual([`cd ${shq(dir)} && ads work`, '2'])
+    expect(args.join('\n')).toContain('perform action "text:\\\\n" on term')
+    // the typed line really runs in a shell from that folder (quoting checked by a real sh)
+    expect(execFileSync('/bin/sh', ['-c', args.at(-2)!.replace(/ads work$/, 'pwd')], { encoding: 'utf8' }).trim()).toBe(realpathSync(dir))
   })
 
-  it('refused at new-workspace: same fallback', async () => {
+  it('AppleScript refused too (Automation permission): opens the folder and explains', async () => {
     const dir = tmp()
-    const { exec, calls } = fakeExec({ 'cmux new-workspace': { code: 1, stderr: 'Error: Access denied' } })
+    const { exec, calls } = fakeExec({ 'cmux ping': { code: 1, stderr: 'Broken pipe' }, osascript: { code: 1, stderr: 'execution error: Not authorized to send Apple events to cmux. (-1743)' } })
+    const r = await launchInTerminal({ ...base, terminal: 'cmux', cwd: dir, command: 'ads work', env: {}, exec })
+    expect(calls.at(-1)).toEqual(['open', ['-a', CMUX, dir]])
+    expect(r.warning).toMatch(/type "ads work".*Automation/s)
+  })
+
+  it('refused at new-workspace: same fallbacks', async () => {
+    const dir = tmp()
+    const { exec, calls } = fakeExec({ 'cmux new-workspace': { code: 1, stderr: 'Error: Access denied' }, osascript: { code: 1, stderr: 'boom' } })
     const r = await launchInTerminal({ ...base, terminal: 'cmux', cwd: dir, command: 'claude', env: { CMUX_SURFACE_ID: 's' }, exec })
-    expect(r.warning).toBeTruthy()
+    expect(r.warning).toMatch(/type "claude"/)
     expect(calls.at(-1)).toEqual(['open', ['-a', CMUX, dir]])
   })
 })

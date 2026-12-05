@@ -110,7 +110,11 @@ export async function launchInTerminal(opts: LaunchOptions): Promise<LaunchResul
     case 'ghostty': {
       const app = appPath('ghostty', home, exists)
       if (!app) throw new LaunchError('Ghostty is not installed')
-      // Login + interactive shell so the user's aliases and PATH apply; it stays open after the command exits.
+      // Ghostty 1.3+: a new tab (or window) through AppleScript; Ghostty types `initial input` into the user's own
+      // shell once it is ready, so aliases and PATH apply and the shell stays open after claude exits.
+      const viaScript = await exec('osascript', [...GHOSTTY_SCRIPT.flatMap((l) => ['-e', l]), cwd, `${command}\n`])
+      if (viaScript.code === 0) return { terminal }
+      // Older Ghostty (no AppleScript): a new app instance with a login + interactive shell.
       const shell = loginShell(env)
       const r = await exec('open', ['-na', app, '--args', `--working-directory=${cwd}`, '-e', shell, '-l', '-i', '-c', `${command}; exec ${shq(shell)} -l`])
       if (r.code !== 0) fail('Could not open Ghostty', r)
@@ -141,6 +145,48 @@ const ITERM_SCRIPT = [
   'tell current window to create tab with default profile',
   'end if',
   'tell current session of current window to write text (item 1 of argv)',
+  'end tell',
+  'end run',
+]
+
+const GHOSTTY_SCRIPT = [
+  'on run argv',
+  'tell application "Ghostty"',
+  'activate',
+  'set cfg to new surface configuration',
+  'set initial working directory of cfg to (item 1 of argv)',
+  'set initial input of cfg to (item 2 of argv)',
+  'if (count of windows) = 0 then',
+  'new window with configuration cfg',
+  'else',
+  'new tab in front window with configuration cfg',
+  'end if',
+  'end tell',
+  'end run',
+]
+
+/**
+ * cmux through AppleScript (not subject to cmux's socket access mode): a new workspace, then the command typed into
+ * its shell. cmux's AppleScript can't pass a command, so the new workspace is shown (its shell starts then) and we
+ * wait for the prompt (argv 2, seconds) before typing.
+ */
+const CMUX_SCRIPT = [
+  'on run argv',
+  'tell application "cmux"',
+  'activate',
+  'repeat 25 times',
+  'if (count of windows) > 0 then exit repeat',
+  'delay 0.2',
+  'end repeat',
+  'if (count of windows) = 0 then new window',
+  'set t to new tab in front window',
+  // cmux starts a workspace's shell when it is shown: select and focus it before waiting for the prompt
+  'select tab t',
+  'set term to focused terminal of t',
+  'focus term',
+  'delay ((item 2 of argv) as real)',
+  'input text (item 1 of argv) to term',
+  'perform action "text:\\\\n" on term',
   'end tell',
   'end run',
 ]
@@ -210,13 +256,25 @@ async function launchCmux(a: CmuxArgs): Promise<LaunchResult> {
   return { terminal: 'cmux' }
 }
 
-/** cmux refused us (socket access mode): open the folder in cmux and ask the user to type the command. */
+/** Seconds to wait for a new cmux shell before typing (shell startup, e.g. conda init, takes ~1–1.5 s). */
+export const CMUX_SHELL_WAIT_S = 2
+
+/**
+ * cmux refused the socket (its default access mode only trusts programs started inside cmux): use AppleScript
+ * instead; if that is refused too (macOS Automation permission), open the folder and ask the user to type the command.
+ */
 async function cmuxFallback(a: CmuxArgs): Promise<LaunchResult> {
+  const line = `cd ${shq(a.cwd)} && ${a.command}`
+  const viaScript = await a.exec('osascript', [...CMUX_SCRIPT.flatMap((l) => ['-e', l]), line, String(CMUX_SHELL_WAIT_S)])
+  if (viaScript.code === 0) return { terminal: 'cmux' }
+  const denied = /-1743|not authori[sz]ed/i.test(`${viaScript.stderr}${viaScript.stdout}`)
   const r = await a.exec('open', ['-a', a.app, a.cwd])
   if (r.code !== 0) throw new LaunchError(`Could not open cmux: ${(r.stderr || r.stdout).trim()}`)
   return {
     terminal: 'cmux',
-    warning: `cmux only accepts commands from its own terminals, so the folder was opened in cmux: type "${a.command}" there. To start it automatically, set cmux Settings > Automation > socket access to "Automation".`,
+    warning: denied
+      ? `macOS blocked AgentsDotSync from controlling cmux, so the folder was opened: type "${a.command}" there. Allow it in System Settings > Privacy & Security > Automation.`
+      : `The folder was opened in cmux: type "${a.command}" there (cmux did not accept the command automatically).`,
   }
 }
 

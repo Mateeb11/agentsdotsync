@@ -17,6 +17,7 @@ pub enum Op {
         #[serde(skip_serializing_if = "Option::is_none")]
         page: Option<String>,
     },
+    SetTerminal { terminal: String },
 }
 
 #[derive(Debug, Serialize)]
@@ -73,6 +74,7 @@ mod tests {
         let start = Op::StartClaude { profile: "work".into(), cwd: "/tmp/a b".into() };
         assert_eq!(request_line(1, &start), "{\"id\":1,\"op\":\"startClaude\",\"profile\":\"work\",\"cwd\":\"/tmp/a b\"}\n");
         assert_eq!(request_line(2, &Op::SyncNow), "{\"id\":2,\"op\":\"syncNow\"}\n");
+        assert_eq!(request_line(5, &Op::SetTerminal { terminal: "ghostty".into() }), "{\"id\":5,\"op\":\"setTerminal\",\"terminal\":\"ghostty\"}\n");
         assert_eq!(request_line(3, &Op::OpenUi { page: None }), "{\"id\":3,\"op\":\"openUi\"}\n");
         assert_eq!(
             request_line(4, &Op::OpenUi { page: Some("/sync".into()) }),

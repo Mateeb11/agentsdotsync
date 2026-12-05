@@ -73,9 +73,34 @@ pub fn build(snapshot: Option<&GlanceSnapshot>, ctx: &Context) -> Vec<MenuEntry>
         action: s.sync.configured.then_some(Action::Send(Op::SyncNow)),
     });
     out.push(item("Open AgentsDotSync", Action::Send(Op::OpenUi { page: None })));
+    if !s.terminals.available.is_empty() {
+        out.push(MenuEntry::Submenu { label: "Start Claude in".into(), children: terminal_choices(s) });
+    }
     out.push(MenuEntry::Separator);
     out.push(item("Quit", Action::Quit));
     out
+}
+
+/// "Start Claude in ▸ ✓ cmux / Ghostty / iTerm / Terminal": the terminal every Start uses.
+fn terminal_choices(s: &GlanceSnapshot) -> Vec<MenuEntry> {
+    s.terminals
+        .available
+        .iter()
+        .map(|id| {
+            let mark = if s.terminals.chosen.as_deref() == Some(id.as_str()) { "✓ " } else { "    " };
+            item(format!("{mark}{}", terminal_label(id)), Action::Send(Op::SetTerminal { terminal: id.clone() }))
+        })
+        .collect()
+}
+
+pub fn terminal_label(id: &str) -> &str {
+    match id {
+        "cmux" => "cmux",
+        "ghostty" => "Ghostty",
+        "iterm" => "iTerm",
+        "terminal" => "Terminal",
+        other => other,
+    }
 }
 
 fn push_error(out: &mut Vec<MenuEntry>, ctx: &Context) {
@@ -298,6 +323,7 @@ mod tests {
                 "---",
                 "Sync now",
                 "Open AgentsDotSync",
+                "Start Claude in ▸",
                 "---",
                 "Quit",
             ]
@@ -352,5 +378,16 @@ mod tests {
         let m = build(None, &ctx());
         assert_eq!(labels(&m), vec!["[AgentsDotSync service not running]", "---", "Quit"]);
         assert_eq!(tray_title(None), "");
+    }
+
+    #[test]
+    fn terminal_choice_submenu() {
+        let s = parse(SAMPLE).unwrap();
+        let menu = build(Some(&s), &ctx());
+        let Some(MenuEntry::Submenu { children, .. }) = menu.iter().find(|e| matches!(e, MenuEntry::Submenu { label, .. } if label == "Start Claude in")) else {
+            panic!("no terminal submenu");
+        };
+        assert_eq!(labels(children), vec!["✓ cmux", "    Ghostty", "    Terminal"]);
+        assert!(children.iter().all(|c| matches!(c, MenuEntry::Item { action: Some(Action::Send(Op::SetTerminal { .. })), .. })));
     }
 }

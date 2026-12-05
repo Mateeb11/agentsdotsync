@@ -102,6 +102,14 @@ pub struct GlanceSnapshot {
     pub sync: GlanceSync,
     pub usage: GlanceUsage,
     pub attention: Vec<GlanceAttention>,
+    pub terminals: GlanceTerminals,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GlanceTerminals {
+    pub available: Vec<String>,
+    pub chosen: Option<String>,
 }
 
 pub fn parse(text: &str) -> Result<GlanceSnapshot, serde_json::Error> {
