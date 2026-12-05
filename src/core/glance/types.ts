@@ -75,6 +75,8 @@ export interface GlanceSnapshot {
   attention: GlanceAttention[]
   terminals: { available: TerminalId[]; chosen: TerminalId | null }
   ui: { running: boolean; url: string | null } // full web UI (port 4417) up?
+  /** Who serves this snapshot: the background daemon (started at login) or a standalone `ads tray` process. */
+  host?: 'daemon' | 'tray'
 }
 
 // ---- control socket: one JSON object per line, request → one response line ----
@@ -87,6 +89,11 @@ export type ControlRequest =
   | { id: number; op: 'startClaude'; profile: string; cwd: string; terminal?: TerminalId }
   | { id: number; op: 'openUi'; page?: string }
   | { id: number; op: 'setTerminal'; terminal: TerminalId }
+  /** Asks for a folder (macOS folder picker), then starts the profile there. */
+  | { id: number; op: 'chooseFolderAndStart'; profile: string; terminal?: TerminalId }
+  /** Background sync on/off (settings cloud.autoSync); the snapshot's sync.state shows 'paused'. */
+  | { id: number; op: 'pauseSync' }
+  | { id: number; op: 'resumeSync' }
 
 export type ControlResponse = { id: number; ok: true; result?: unknown } | { id: number; ok: false; error: string }
 

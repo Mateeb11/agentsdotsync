@@ -37,6 +37,8 @@ export interface GlanceOptions {
   terminals?: () => Promise<{ available: TerminalId[]; chosen: TerminalId | null }>
   /** Is the full web UI up? */
   uiStatus?: () => Promise<{ running: boolean; url: string | null }>
+  /** Who serves the snapshot (daemon or standalone `ads tray`); written into glance.json. */
+  host?: 'daemon' | 'tray'
   /** Sessions open in a profile folder (default: live.ts). */
   liveSessions?: (dir: string) => Promise<LiveSession[]>
 }
@@ -209,9 +211,10 @@ export async function glanceSync(settings: Settings, cacheDir: string): Promise<
   let state: GlanceSync['state'] = 'idle'
   if (!configured) state = 'off'
   else if (daemonRunning && status!.state === 'syncing') state = 'syncing'
-  else if (na?.paused || lastRun?.outcome === 'paused') state = 'paused'
   else if (conflicts > 0 || lastRun?.outcome === 'conflicts') state = 'conflicts'
   else if (errors.length || lastRun?.outcome === 'error' || lastRun?.outcome === 'duplicate-device') state = 'error'
+  // Background sync switched off (menu "Pause sync" sets cloud.autoSync = false) or paused by the daemon itself.
+  else if (settings.cloud.autoSync === false || na?.paused || lastRun?.outcome === 'paused') state = 'paused'
   const sync: GlanceSync = {
     configured,
     state,
@@ -315,5 +318,6 @@ export async function buildGlanceSnapshot(opts: GlanceOptions = {}): Promise<Gla
     attention,
     terminals,
     ui,
+    ...(opts.host ? { host: opts.host } : {}),
   }
 }

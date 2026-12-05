@@ -22,6 +22,7 @@ import {
   localDay,
   message,
   records,
+  type Rec,
   replyContext,
   resultText,
   SESSION_FILE,
@@ -32,6 +33,7 @@ import {
   toolTotals,
   ts,
 } from './sessions.js'
+import { cloneWith, JsonlScanner } from './jsonl-scan.js'
 
 /** Sub-agent ids: "a" + 16 hex digits, or "a" + a slug for forks ("ai-want-you-dabb5ac7ad593875"). Never a path. */
 export const AGENT_ID = /^a[a-z0-9-]{1,100}$/i
@@ -97,83 +99,122 @@ function parseNotifications(text: string, into: Map<string, Notification>) {
   }
 }
 
-/** Reads one transcript. main: the session file, whose sidechain records (older versions) are skipped. */
-async function scanTranscript(file: string, main: boolean, mtimeMs: number): Promise<Scan> {
-  const s: Scan = {
-    mtimeMs,
-    usage: {},
-    tools: new ToolTally(),
-    toolCalls: 0,
-    series: [],
-    ctxModel: null,
-    compactions: 0,
-    startedAt: null,
-    lastAt: null,
-    firstPrompt: null,
-    lastText: null,
-    lastStop: null,
-    spawns: new Map(),
-    results: new Map(),
-    notes: new Map(),
+/** A transcript being read, with what it needs to read on where it stopped. */
+interface ScanState {
+  main: boolean
+  scan: Scan
+  seenUsage: Set<string>
+  seenContext: Set<string>
+  seenCalls: Set<string>
+}
+
+function newScan(main: boolean): ScanState {
+  return {
+    main,
+    scan: {
+      mtimeMs: 0,
+      usage: {},
+      tools: new ToolTally(),
+      toolCalls: 0,
+      series: [],
+      ctxModel: null,
+      compactions: 0,
+      startedAt: null,
+      lastAt: null,
+      firstPrompt: null,
+      lastText: null,
+      lastStop: null,
+      spawns: new Map(),
+      results: new Map(),
+      notes: new Map(),
+    },
+    seenUsage: new Set(),
+    seenContext: new Set(),
+    seenCalls: new Set(),
   }
-  const seenUsage = new Set<string>()
-  const seenContext = new Set<string>()
-  const seenCalls = new Set<string>()
-  for await (const r of records(file)) {
-    if (main && r.isSidechain) continue
-    const at = ts(r)
-    if (at !== null) {
-      s.startedAt ??= at
-      s.lastAt = at
+}
+
+/** One line of a transcript. main: the session file, whose sidechain records (older versions) are skipped. */
+function scanLine(st: ScanState, line: string) {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(line)
+  } catch {
+    return // a half-written last line, or a damaged line
+  }
+  if (!parsed || typeof parsed !== 'object') return
+  const r = parsed as Rec
+  const { main, scan: s, seenUsage, seenContext, seenCalls } = st
+  if (main && r.isSidechain) return
+  const at = ts(r)
+  if (at !== null) {
+    s.startedAt ??= at
+    s.lastAt = at
+  }
+  addUsage(r, s.usage, seenUsage)
+  s.tools.add(r)
+  const c = replyContext(r, seenContext, !main)
+  if (c) {
+    s.series.push({ at, tokens: c.tokens })
+    s.ctxModel = c.model
+  }
+  if (compactionOf(r)) s.compactions++
+  const msg = message(r) as { content?: unknown; stop_reason?: unknown; model?: string } | null
+  if (r.type === 'assistant') {
+    for (const b of blocks(msg?.content)) {
+      if (b.type === 'text' && b.text?.trim()) s.lastText = b.text
+      if (b.type !== 'tool_use' || !b.id || seenCalls.has(b.id)) continue
+      seenCalls.add(b.id)
+      s.toolCalls++
+      if (!SPAWN_TOOLS.has(b.name ?? '')) continue
+      const input = (b.input ?? {}) as Record<string, unknown>
+      const str = (v: unknown) => (typeof v === 'string' ? v : null)
+      s.spawns.set(b.id, { name: b.name ?? '', description: str(input.description), prompt: str(input.prompt), type: str(input.subagent_type), background: input.run_in_background === true })
     }
-    addUsage(r, s.usage, seenUsage)
-    s.tools.add(r)
-    const c = replyContext(r, seenContext, !main)
-    if (c) {
-      s.series.push({ at, tokens: c.tokens })
-      s.ctxModel = c.model
+    if (typeof msg?.stop_reason === 'string') s.lastStop = msg.stop_reason
+  } else if (r.type === 'user') {
+    const tur = (r.toolUseResult && typeof r.toolUseResult === 'object' ? r.toolUseResult : {}) as Record<string, unknown>
+    let hasResult = false
+    for (const b of blocks(msg?.content)) {
+      if (b.type !== 'tool_result' || !b.tool_use_id) continue
+      hasResult = true
+      const text = resultText(b.content)
+      const status = typeof tur.status === 'string' ? tur.status : null
+      s.results.set(b.tool_use_id, { text, isError: !!b.is_error, status, agentId: typeof tur.agentId === 'string' ? tur.agentId : null, async: launchedOnly(text, status, tur.isAsync) })
     }
-    if (compactionOf(r)) s.compactions++
-    const msg = message(r) as { content?: unknown; stop_reason?: unknown; model?: string } | null
-    if (r.type === 'assistant') {
-      for (const b of blocks(msg?.content)) {
-        if (b.type === 'text' && b.text?.trim()) s.lastText = b.text
-        if (b.type !== 'tool_use' || !b.id || seenCalls.has(b.id)) continue
-        seenCalls.add(b.id)
-        s.toolCalls++
-        if (!SPAWN_TOOLS.has(b.name ?? '')) continue
-        const input = (b.input ?? {}) as Record<string, unknown>
-        const str = (v: unknown) => (typeof v === 'string' ? v : null)
-        s.spawns.set(b.id, { name: b.name ?? '', description: str(input.description), prompt: str(input.prompt), type: str(input.subagent_type), background: input.run_in_background === true })
-      }
-      if (typeof msg?.stop_reason === 'string') s.lastStop = msg.stop_reason
-    } else if (r.type === 'user') {
-      const tur = (r.toolUseResult && typeof r.toolUseResult === 'object' ? r.toolUseResult : {}) as Record<string, unknown>
-      let hasResult = false
-      for (const b of blocks(msg?.content)) {
-        if (b.type !== 'tool_result' || !b.tool_use_id) continue
-        hasResult = true
-        const text = resultText(b.content)
-        const status = typeof tur.status === 'string' ? tur.status : null
-        s.results.set(b.tool_use_id, { text, isError: !!b.is_error, status, agentId: typeof tur.agentId === 'string' ? tur.agentId : null, async: launchedOnly(text, status, tur.isAsync) })
-      }
-      if (hasResult) continue
-      const text = blockText(msg?.content)
-      if (text.includes('<task-notification>')) parseNotifications(text, s.notes)
-      else if (!main) {
-        if (s.firstPrompt === null && text.trim()) s.firstPrompt = text.replace(FORK_BOILERPLATE, '').trim() || null // its task
-      } else if (!s.firstPrompt || s.firstPrompt.startsWith('/')) {
-        // the first thing you typed, preferring a real prompt over a slash command
-        const u = classifyUser(r)
-        if (u.kind === 'prompt' && (!u.command || !s.firstPrompt)) s.firstPrompt = u.command ? `/${u.text.replace(/^\//, '')}` : u.text
-      }
+    if (hasResult) return
+    const text = blockText(msg?.content)
+    if (text.includes('<task-notification>')) parseNotifications(text, s.notes)
+    else if (!main) {
+      if (s.firstPrompt === null && text.trim()) s.firstPrompt = text.replace(FORK_BOILERPLATE, '').trim() || null // its task
+    } else if (!s.firstPrompt || s.firstPrompt.startsWith('/')) {
+      // the first thing you typed, preferring a real prompt over a slash command
+      const u = classifyUser(r)
+      if (u.kind === 'prompt' && (!u.command || !s.firstPrompt)) s.firstPrompt = u.command ? `/${u.text.replace(/^\//, '')}` : u.text
     }
   }
-  return s
+}
+
+// Parse state of recently changed transcripts: a transcript that grows is read only where it grew.
+const scanners = [true, false].map(
+  (main) =>
+    new JsonlScanner<ScanState>({
+      create: () => newScan(main),
+      clone: (st) => cloneWith(st, [[(c) => c.scan.tools, ToolTally.prototype]]),
+      line: scanLine,
+      max: 128,
+      recentMs: 24 * 60 * 60 * 1000,
+    }),
+)
+
+async function scanTranscript(file: string, main: boolean, mtimeMs: number): Promise<Scan | null> {
+  const st = (await scanners[main ? 0 : 1].scan(file))?.state
+  if (!st) return null
+  return { ...st.scan, mtimeMs }
 }
 
 // Scans keyed by file, reused while the file's size and mtime don't change (the graph refreshes every few seconds).
-const scans = new Map<string, { size: number; mtimeMs: number; scan: Promise<Scan> }>()
+const scans = new Map<string, { size: number; mtimeMs: number; scan: Promise<Scan | null> }>()
 const MAX_SCANS = 3000
 
 async function scanCached(file: string, main: boolean): Promise<Scan | null> {
@@ -186,6 +227,12 @@ async function scanCached(file: string, main: boolean): Promise<Scan | null> {
   if (scans.size >= MAX_SCANS) scans.delete(scans.keys().next().value!)
   scans.set(key, { size: st.size, mtimeMs: st.mtimeMs, scan })
   return scan
+}
+
+/** Drops cached scans and kept parse state, so the next reads parse whole files (tests compare both ways). */
+export function forgetAgentScans() {
+  scans.clear()
+  for (const s of scanners) s.clear()
 }
 
 interface Meta {
@@ -262,13 +309,14 @@ async function buildRuns(sessionFile: string, title: string, now: number): Promi
   const main = await scanCached(sessionFile, true)
   if (!main && !ids.length) return null
 
-  const agents = new Map<string, { scan: Scan; meta: Meta }>()
-  await Promise.all(
+  // In folder order (not in the order the reads finish), so agents that tie when sorted keep a stable order.
+  const read = await Promise.all(
     ids.map(async (id) => {
       const scan = await scanCached(path.join(subDir, `agent-${id}.jsonl`), false)
-      if (scan) agents.set(id, { scan, meta: await readMeta(path.join(subDir, `agent-${id}.meta.json`)) })
+      return scan ? ([id, { scan, meta: await readMeta(path.join(subDir, `agent-${id}.meta.json`)) }] as const) : null
     }),
   )
+  const agents = new Map<string, { scan: Scan; meta: Meta }>(read.filter((a) => a !== null))
 
   // Where each Agent call was made, and which agent each launch result names.
   const transcripts: [string, Scan][] = [...(main ? [['main', main] as [string, Scan]] : []), ...[...agents].map(([id, a]) => [id, a.scan] as [string, Scan])]

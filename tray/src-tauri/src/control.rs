@@ -11,13 +11,38 @@ use std::time::Duration;
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum Op {
-    StartClaude { profile: String, cwd: String },
+    /// `terminal: None` → the service's chosen terminal.
+    StartClaude {
+        profile: String,
+        cwd: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        terminal: Option<String>,
+    },
+    /// The service shows a folder picker, then starts the profile there (cancel is not an error).
+    ChooseFolderAndStart {
+        profile: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        terminal: Option<String>,
+    },
     SyncNow,
+    PauseSync,
+    ResumeSync,
     OpenUi {
         #[serde(skip_serializing_if = "Option::is_none")]
         page: Option<String>,
     },
     SetTerminal { terminal: String },
+}
+
+impl Op {
+    /// How long to wait for the reply: the folder picker waits for the user, starting a terminal can take seconds.
+    pub fn timeout(&self) -> Duration {
+        match self {
+            Op::ChooseFolderAndStart { .. } => Duration::from_secs(3_700),
+            Op::StartClaude { .. } | Op::SyncNow => Duration::from_secs(120),
+            _ => Duration::from_secs(10),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -52,7 +77,7 @@ pub fn parse_response(line: &str) -> Result<(), String> {
 }
 
 pub fn send(socket: &Path, id: u64, op: &Op) -> Result<(), String> {
-    let timeout = Some(Duration::from_secs(10));
+    let timeout = Some(op.timeout());
     let mut stream = UnixStream::connect(socket).map_err(|e| format!("service not reachable ({e})"))?;
     stream.set_read_timeout(timeout).map_err(|e| e.to_string())?;
     stream.set_write_timeout(timeout).map_err(|e| e.to_string())?;
@@ -71,8 +96,16 @@ mod tests {
 
     #[test]
     fn request_json_shapes() {
-        let start = Op::StartClaude { profile: "work".into(), cwd: "/tmp/a b".into() };
+        let start = Op::StartClaude { profile: "work".into(), cwd: "/tmp/a b".into(), terminal: None };
         assert_eq!(request_line(1, &start), "{\"id\":1,\"op\":\"startClaude\",\"profile\":\"work\",\"cwd\":\"/tmp/a b\"}\n");
+        let start_in = Op::StartClaude { profile: "work".into(), cwd: "/tmp".into(), terminal: Some("ghostty".into()) };
+        assert_eq!(request_line(6, &start_in), "{\"id\":6,\"op\":\"startClaude\",\"profile\":\"work\",\"cwd\":\"/tmp\",\"terminal\":\"ghostty\"}\n");
+        let choose = Op::ChooseFolderAndStart { profile: "work".into(), terminal: None };
+        assert_eq!(request_line(7, &choose), "{\"id\":7,\"op\":\"chooseFolderAndStart\",\"profile\":\"work\"}\n");
+        let choose_in = Op::ChooseFolderAndStart { profile: "work".into(), terminal: Some("terminal".into()) };
+        assert_eq!(request_line(8, &choose_in), "{\"id\":8,\"op\":\"chooseFolderAndStart\",\"profile\":\"work\",\"terminal\":\"terminal\"}\n");
+        assert_eq!(request_line(9, &Op::PauseSync), "{\"id\":9,\"op\":\"pauseSync\"}\n");
+        assert_eq!(request_line(10, &Op::ResumeSync), "{\"id\":10,\"op\":\"resumeSync\"}\n");
         assert_eq!(request_line(2, &Op::SyncNow), "{\"id\":2,\"op\":\"syncNow\"}\n");
         assert_eq!(request_line(5, &Op::SetTerminal { terminal: "ghostty".into() }), "{\"id\":5,\"op\":\"setTerminal\",\"terminal\":\"ghostty\"}\n");
         assert_eq!(request_line(3, &Op::OpenUi { page: None }), "{\"id\":3,\"op\":\"openUi\"}\n");
@@ -80,6 +113,12 @@ mod tests {
             request_line(4, &Op::OpenUi { page: Some("/sync".into()) }),
             "{\"id\":4,\"op\":\"openUi\",\"page\":\"/sync\"}\n"
         );
+    }
+
+    #[test]
+    fn folder_picker_waits_for_the_user() {
+        assert!(Op::ChooseFolderAndStart { profile: "w".into(), terminal: None }.timeout() >= Duration::from_secs(3_600));
+        assert_eq!(Op::PauseSync.timeout(), Duration::from_secs(10));
     }
 
     #[test]

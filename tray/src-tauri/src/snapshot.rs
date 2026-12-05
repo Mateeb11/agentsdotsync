@@ -147,7 +147,8 @@ mod tests {
         assert_eq!(w.login_found, None);
         assert!(s.sync.configured);
         assert_eq!(s.sync.last_run_at.as_deref(), Some("2026-12-05T09:55:00.000Z"));
-        assert_eq!(s.attention.len(), 2);
+        assert_eq!(s.attention.len(), 3);
+        assert_eq!(s.attention[2].page, None);
         assert_eq!(s.attention[0].page.as_deref(), Some("/sync"));
         assert!(s.usage.show_cost);
     }

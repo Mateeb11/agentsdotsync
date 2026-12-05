@@ -247,6 +247,26 @@ export interface DaemonOptions {
   log?: DaemonLog
   /** Print log lines to the console too (foreground runs in a terminal). */
   echo?: boolean
+  /**
+   * Started once the daemon holds its lock (the glance host: snapshot, control socket, menu bar app). Gets the
+   * daemon's own "Sync now"; returns how to stop it. A host that fails to start is logged and sync goes on.
+   */
+  host?: (daemon: DaemonControl) => Promise<(() => Promise<void>) | void>
+}
+
+/** What runDaemon hands to its host. */
+export interface DaemonControl {
+  /** Runs a sync now in the daemon's loop (ignores cloud.autoSync). Rejects with AlreadySyncingError while one runs. */
+  syncNow(): Promise<RunResult>
+  readonly log: DaemonLog
+  readonly cacheDir: string
+}
+
+export class AlreadySyncingError extends Error {
+  constructor() {
+    super('Already syncing. Try again when this sync finishes.')
+    this.name = 'AlreadySyncingError'
+  }
 }
 
 interface Ready {
@@ -256,7 +276,8 @@ interface Ready {
 }
 
 export interface DaemonRunner {
-  runOnce(): Promise<RunResult>
+  /** One run. `manual` ("Sync now"): runs even when cloud.autoSync is off, and applies even when nothing changed. */
+  runOnce(o?: { manual?: boolean }): Promise<RunResult>
   writeTails(): Promise<number>
   status(): DaemonStatus
   /** Folder and profiles of the last run when it could sync (null otherwise). */
@@ -318,7 +339,7 @@ export function createDaemonRunner(opts: DaemonOptions = {}): DaemonRunner {
     await writeJsonAtomic(daemonStatusFile(cache), st).catch(() => {})
   }
 
-  async function runOnce(): Promise<RunResult> {
+  async function runOnce(o: { manual?: boolean } = {}): Promise<RunResult> {
     const t0 = now()
     let counts: RunCounts = { ...ZERO }
     let written = 0
@@ -347,7 +368,7 @@ export function createDaemonRunner(opts: DaemonOptions = {}): DaemonRunner {
       st.autoSync = s.cloud.autoSync
       st.folder = s.cloud.mode === 'folder' && s.cloud.folder ? s.cloud.folder : null
       if (!st.folder) return await done('not-set-up', 'No cloud folder chosen.')
-      if (!s.cloud.autoSync) return await done('off', 'Background sync is off.')
+      if (!s.cloud.autoSync && !o.manual) return await done('off', 'Background sync is off.')
       const status = await engine.getStatus(st.folder)
       if (status.error) return await done('error', status.error)
       if (!status.setUp) return await done('not-set-up', 'The cloud folder is not set up for sync yet.')
@@ -365,7 +386,7 @@ export function createDaemonRunner(opts: DaemonOptions = {}): DaemonRunner {
       const todo = counts.uploads + counts.downloads + counts.updates + counts.merges + Object.keys(preview.settings).length
       // nothing to do: skip the apply (it rewrites this device's list, which wakes every other daemon), except once
       // in a while so this device's sync state catches up with files that became identical on both sides
-      if (!todo && now() - lastApplyAt < refreshMs) return await done('up-to-date')
+      if (!todo && !o.manual && now() - lastApplyAt < refreshMs) return await done('up-to-date')
       const result = await engine.syncApply(preview.id)
       lastApplyAt = now()
       written = result.profiles.reduce((n, p) => n + p.written.length, 0)
@@ -433,6 +454,9 @@ export async function runDaemon(opts: DaemonOptions = {}): Promise<void> {
   await log.info(`started (pid ${process.pid}, every ${Math.round(intervalMs / 1000)} s)`)
 
   let running = false
+  let syncing = false // a sync run (not a tail write)
+  type Pending = { resolve: (r: RunResult) => void; reject: (e: unknown) => void }
+  let manual = null as Pending | null // a "Sync now" waiting for the loop
   let lastRunEnd = 0
   let wakeFn: (() => void) | null = null
   let changeTimer: ReturnType<typeof setTimeout> | undefined
@@ -491,6 +515,7 @@ export async function runDaemon(opts: DaemonOptions = {}): Promise<void> {
 
   const sleep = (ms: number) =>
     new Promise<void>((resolve) => {
+      if (manual || signal.aborted) return resolve() // asked for a sync, or stopped during the last run
       const done = () => {
         clearTimeout(t)
         wakeFn = null
@@ -502,17 +527,44 @@ export async function runDaemon(opts: DaemonOptions = {}): Promise<void> {
       signal.addEventListener('abort', done, { once: true })
     })
 
+  const syncNow = (): Promise<RunResult> => {
+    if (signal.aborted) return Promise.reject(new Error('The background sync is stopping.'))
+    if (syncing || manual) return Promise.reject(new AlreadySyncingError())
+    return new Promise<RunResult>((resolve, reject) => {
+      manual = { resolve, reject }
+      clearTimeout(changeTimer)
+      wakeFn?.()
+    })
+  }
+
+  let stopHost: (() => Promise<void>) | void = undefined
+  if (opts.host) {
+    try {
+      stopHost = await opts.host({ syncNow, log, cacheDir: cache })
+    } catch (e) {
+      await log.warn(`menu bar service not started: ${(e as Error).message}`)
+    }
+  }
+
   try {
     while (!signal.aborted) {
       // wait for a tail write in progress
       while (running && !signal.aborted) await new Promise((r) => setTimeout(r, 100))
       if (signal.aborted) break
       running = true
+      syncing = true
+      const asked = manual as Pending | null
+      manual = null
       let result: RunResult
       try {
-        result = await runner.runOnce()
+        result = await runner.runOnce({ manual: !!asked })
+        asked?.resolve(result)
+      } catch (e) {
+        asked?.reject(e)
+        throw e
       } finally {
         running = false
+        syncing = false
         lastRunEnd = now()
       }
       ensureWatchers(runner.ready())
@@ -521,6 +573,9 @@ export async function runDaemon(opts: DaemonOptions = {}): Promise<void> {
       await sleep(wait)
     }
   } finally {
+    ;(manual as Pending | null)?.reject(new Error('The background sync stopped.'))
+    manual = null
+    if (stopHost) await stopHost().catch((e: Error) => log.warn(`menu bar service: ${e.message}`))
     clearInterval(tailTimer)
     clearTimeout(changeTimer)
     stopWatchers()

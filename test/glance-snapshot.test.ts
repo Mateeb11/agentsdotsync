@@ -167,6 +167,16 @@ describe('buildGlanceSnapshot', () => {
     expect(kinds).toContain('command-missing:work') // no shim written in the fake home
   })
 
+  it('sync: background sync switched off (menu Pause) shows paused; on shows idle', async () => {
+    const { m } = twoProfiles()
+    const cloud = tmpDir('ads-glance-cloud-')
+    write(path.join(cloud, 'AgentsDotSync', 'meta.json'), JSON.stringify({ format: 1, folderId: 'abcdef0123456789', encrypted: false }))
+    const off = await buildGlanceSnapshot({ env: m.e, settings: settings({ cloud: { mode: 'folder', folder: cloud, deviceName: 'test-mac', autoSync: false } }) })
+    expect(off.sync).toMatchObject({ configured: true, state: 'paused' })
+    const on = await buildGlanceSnapshot({ env: m.e, settings: settings({ cloud: { mode: 'folder', folder: cloud, deviceName: 'test-mac', autoSync: true } }) })
+    expect(on.sync).toMatchObject({ configured: true, state: 'idle' })
+  })
+
   it('sync: configured folder, daemon status with conflicts and an error, last sync', async () => {
     const { m } = twoProfiles()
     const cloud = tmpDir('ads-glance-cloud-')

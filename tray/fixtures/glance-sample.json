@@ -77,7 +77,8 @@
   },
   "attention": [
     { "level": "error", "kind": "sync-conflicts", "message": "1 sync conflict needs a decision.", "page": "/sync" },
-    { "level": "warn", "kind": "login-missing", "message": "Profile work has no login yet.", "profile": "work", "page": "/profiles" }
+    { "level": "warn", "kind": "login-missing", "message": "Profile work has no login yet.", "profile": "work", "page": "/profiles" },
+    { "level": "warn", "kind": "adopt-available", "message": "claude-alt can be managed by AgentsDotSync (adsync profile adopt)." }
   ],
   "terminals": { "available": ["cmux", "ghostty", "terminal"], "chosen": "cmux" },
   "ui": { "running": false, "url": null },

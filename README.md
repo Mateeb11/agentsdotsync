@@ -82,6 +82,40 @@ these folders and only writes inside `<folder>/AgentsDotSync/`. No account or se
 
 Masking catches things that *look* like secrets. A password typed as plain text in a prompt is shown as typed.
 
+## Menu bar (macOS)
+
+A small menu in the macOS menu bar for a quick look without opening the full UI. The app comes with the npm package
+(an optional package for your Mac's CPU, `agentsdotsync-tray-darwin-arm64` or `-x64`), so there is nothing else to
+download.
+
+```bash
+ads tray                    # show it now (runs in the background; ads tray stop to quit)
+adsync tray install         # show it at every login (--dry-run shows what it would change first)
+adsync tray uninstall       # stop showing it at login
+ads status [--json]         # the same information in the terminal (works on every OS)
+```
+
+The menu shows:
+
+- **Sync:** state and last sync, with **Sync now** and **Pause sync**.
+- **Usage today:** tokens and estimated cost; each profile shows this week's too.
+- **Profiles:** each profile with its open sessions, command and account (claude.ai, Vertex project…).
+- **Start in ▸** recent projects of that profile, your home folder, or **Choose folder…**: opens a new terminal tab in
+  that folder running `ads <profile>`, so the profile's own setup is used. **Start with another terminal ▸** picks a
+  different app once; **Start Claude in ▸** (at the bottom) changes the default.
+- **Needs attention:** sync conflicts and errors, profiles without a login, and similar items.
+- **Open AgentsDotSync** opens the full UI (starting it if needed).
+
+Terminals found: **cmux** (the default when installed), **Ghostty**, **iTerm2** and **Terminal**. cmux only accepts
+commands from programs started inside cmux by default, so for cmux the menu bar app falls back to cmux's AppleScript
+support to open a new tab and type the command. The first time you start a session in cmux, Ghostty, iTerm2 or
+Terminal this way, macOS asks once for permission to control that app (**System Settings → Privacy & Security →
+Automation**, where it may be listed under `node`, which runs AgentsDotSync); allow it, or Start can't open the tab.
+
+The app is not notarized: it is installed by npm, which marks nothing as downloaded, so macOS opens it without a
+warning. It only reads a small status file and talks to AgentsDotSync over a socket that only your user can open; no
+network port is added.
+
 ## Settings
 
 The **Settings** page (bottom of the sidebar) and `~/.config/agentsdotsync/settings.json` hold your preferences: start page,
@@ -137,7 +171,12 @@ npm run dev        # API on 127.0.0.1:4417
 npm run dev:web    # UI with hot reload (proxies /api)
 npm test
 npm run build      # builds web/ into dist/web and the CLI into dist/cli.js
+npm run build:tray # macOS: builds the menu bar app (tray/, Rust) and copies it into npm/tray-darwin-<arch>/bin
 ```
+
+`ads tray` finds the menu bar app in this order: `$ADS_TRAY_BIN`, the installed `agentsdotsync-tray-darwin-<arch>`
+package, then a local build in `tray/src-tauri/target/release`. CI builds both Mac CPUs and checks each binary's
+architecture, its (ad-hoc) signature and its size with `scripts/pack-tray.mjs`.
 
 Code layout: `src/core` holds the logic (one folder per agent under `providers/`), `src/server` is a thin HTTP
 layer, `web/` is the React UI (shadcn/ui). The UI only talks to the server through `web/src/lib/api.ts`.

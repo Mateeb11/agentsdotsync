@@ -16,7 +16,7 @@ export const controlSocketPath = () => path.join(cacheDir(), CONTROL_SOCKET)
 type Op = ControlRequest['op']
 export type ControlHandlers = { [K in Op]?: (req: Extract<ControlRequest, { op: K }>) => Promise<unknown> }
 
-const OPS: Op[] = ['ping', 'snapshot', 'refresh', 'syncNow', 'startClaude', 'openUi', 'setTerminal']
+const OPS: Op[] = ['ping', 'snapshot', 'refresh', 'syncNow', 'startClaude', 'openUi', 'setTerminal', 'chooseFolderAndStart', 'pauseSync', 'resumeSync']
 
 export interface ControlServer {
   path: string
@@ -29,6 +29,8 @@ function invalid(req: Record<string, unknown>): string | null {
   switch (req.op as Op) {
     case 'startClaude':
       return str('profile') && str('cwd') && (req.terminal === undefined || isTerminalId(req.terminal)) ? null : 'startClaude needs profile, cwd and an optional known terminal'
+    case 'chooseFolderAndStart':
+      return str('profile') && (req.terminal === undefined || isTerminalId(req.terminal)) ? null : 'chooseFolderAndStart needs profile and an optional known terminal'
     case 'openUi':
       return str('page', true) ? null : 'openUi: page must be a string'
     case 'setTerminal':

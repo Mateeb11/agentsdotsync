@@ -5,3 +5,8 @@ dist
 # local Rust toolchain for the tray app (dev only)
 .rust/
 tray/src-tauri/target/
+
+# tray binaries copied in by scripts/pack-tray.mjs (built in CI, published as optional packages)
+npm/*/bin/
+# the tray's placeholder frontendDist must be committed (tauri-build fails without it); `dist` above would hide it
+!tray/dist/

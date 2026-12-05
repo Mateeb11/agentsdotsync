@@ -71,6 +71,21 @@ describe('control socket', () => {
     expect(await controlRequest(s.path, { id: 5, op: 'setTerminal', terminal: 'nope' } as never)).toMatchObject({ id: 5, ok: false })
   })
 
+  it('accepts and validates chooseFolderAndStart, pauseSync and resumeSync', async () => {
+    const s = await start({
+      chooseFolderAndStart: async (req) => ({ profile: req.profile, terminal: req.terminal ?? null }),
+      pauseSync: async () => ({ autoSync: false }),
+    })
+    expect(await controlRequest(s.path, { id: 1, op: 'chooseFolderAndStart', profile: 'work' })).toEqual({ id: 1, ok: true, result: { profile: 'work', terminal: null } })
+    expect(await controlRequest(s.path, { id: 2, op: 'chooseFolderAndStart', profile: 'work', terminal: 'ghostty' })).toEqual({ id: 2, ok: true, result: { profile: 'work', terminal: 'ghostty' } })
+    expect(await controlRequest(s.path, { id: 3, op: 'chooseFolderAndStart', profile: 'work', terminal: 'xterm' } as never)).toMatchObject({ id: 3, ok: false, error: expect.stringContaining('chooseFolderAndStart needs') })
+    expect(await controlRequest(s.path, { id: 4, op: 'chooseFolderAndStart' } as never)).toMatchObject({ id: 4, ok: false })
+    expect(await controlRequest(s.path, { id: 5, op: 'chooseFolderAndStart', profile: 7 } as never)).toMatchObject({ id: 5, ok: false })
+    expect(await controlRequest(s.path, { id: 6, op: 'pauseSync' })).toEqual({ id: 6, ok: true, result: { autoSync: false } })
+    expect(await controlRequest(s.path, { id: 7, op: 'resumeSync' })).toEqual({ id: 7, ok: false, error: 'resumeSync is not available' })
+    expect(await controlRequest(s.path, { id: 8, op: 'startClaude', profile: 'work', cwd: '/tmp', terminal: 'terminal' })).toEqual({ id: 8, ok: false, error: 'startClaude is not available' })
+  })
+
   it('bad JSON, unknown ops and over-long lines get an error; the connection keeps working', async () => {
     const s = await start()
     const long = 'x'.repeat(MAX_LINE + 10)

@@ -1,0 +1,23 @@
+{
+  "name": "agentsdotsync-tray-darwin-arm64",
+  "version": "0.1.0",
+  "description": "The AgentsDotSync menu bar app for macOS (Apple Silicon). Installed automatically with agentsdotsync; start it with: ads tray",
+  "homepage": "https://github.com/Mateeb11/agentsdotsync#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Mateeb11/agentsdotsync.git",
+    "directory": "npm/tray-darwin-arm64"
+  },
+  "author": "Mateeb Alharbi",
+  "license": "MIT",
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "files": [
+    "bin/agentsdotsync-tray"
+  ],
+  "preferUnplugged": true
+}
