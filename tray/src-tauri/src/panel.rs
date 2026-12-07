@@ -98,7 +98,12 @@ fn show(app: &AppHandle, icon: Rect, cursor: PhysicalPosition<f64>) {
         st.shown_at = Some(Instant::now());
     });
     let _ = win.show();
-    let _ = win.set_focus();
+    // Focus only after the show has been processed: on macOS, focusing (which also activates this menu bar app) is
+    // ignored while the window isn't visible yet, and an inactive window gets no hover or cursor updates.
+    let focus = win.clone();
+    if app.run_on_main_thread(move || { let _ = focus.set_focus(); }).is_err() {
+        let _ = win.set_focus();
+    }
     let _ = app.emit_to(LABEL, SHOWN_EVENT, ());
 }
 

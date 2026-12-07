@@ -31,6 +31,8 @@
   --color-p-btn: var(--p-btn);
   --color-p-btn-line: var(--p-btn-line);
   --color-p-hover: var(--p-hover);
+  --color-p-btn-hover: var(--p-btn-hover);
+  --color-p-btn-line-hover: var(--p-btn-line-hover);
   --color-p-chip: var(--p-chip);
   --color-p-dash: var(--p-dash);
   --color-p-seg: var(--p-seg);
@@ -75,6 +77,8 @@
   --p-btn: #ffffff;
   --p-btn-line: rgba(0, 0, 0, 0.12);
   --p-hover: rgba(0, 0, 0, 0.05);
+  --p-btn-hover: #f0edf7;
+  --p-btn-line-hover: rgba(0, 0, 0, 0.22);
   --p-chip: #faf9fc;
   --p-dash: rgba(0, 0, 0, 0.25);
   --p-seg: rgba(0, 0, 0, 0.06);
@@ -120,6 +124,8 @@
     --p-btn: rgba(255, 255, 255, 0.08);
     --p-btn-line: rgba(255, 255, 255, 0.16);
     --p-hover: rgba(255, 255, 255, 0.08);
+    --p-btn-hover: rgba(255, 255, 255, 0.16);
+    --p-btn-line-hover: rgba(255, 255, 255, 0.28);
     --p-chip: rgba(255, 255, 255, 0.06);
     --p-dash: rgba(255, 255, 255, 0.3);
     --p-seg: rgba(255, 255, 255, 0.08);
@@ -189,6 +195,12 @@ body {
   user-select: none;
   -webkit-user-select: none;
   cursor: default;
+}
+
+/* Everything clickable shows the hand cursor (Tailwind v4 leaves buttons on the arrow). */
+button:not(:disabled),
+a[href] {
+  cursor: pointer;
 }
 
 /* Browser preview only: show the panel on a desktop-like backdrop. */

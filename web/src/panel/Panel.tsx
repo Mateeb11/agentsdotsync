@@ -153,7 +153,7 @@ export function Panel() {
 
 // ---- pieces ----
 
-const btnBase = 'focus-ring inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap text-xs disabled:cursor-default disabled:opacity-55'
+const btnBase = 'focus-ring inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap text-xs transition-colors duration-100 disabled:cursor-default disabled:opacity-55'
 
 function busyProps(ctx: Ctx, key: string) {
   return { disabled: ctx.pending !== null, 'aria-busy': ctx.pending === key ? true : undefined } as const
@@ -190,7 +190,7 @@ function Header({ snap, ctx }: { snap: GlanceSnapshot | null | undefined; ctx: C
           <button
             type="button"
             aria-label="Open AgentsDotSync"
-            className={`${btnBase} rounded-[var(--p-r-btn)] border border-p-btn-line bg-p-btn px-2.5 font-medium hover:bg-p-hover`}
+            className={`${btnBase} rounded-[var(--p-r-btn)] border border-p-btn-line bg-p-btn px-2.5 font-medium hover:border-p-btn-line-hover hover:bg-p-btn-hover`}
             onClick={() => ctx.run('open', { op: 'openUi' }, { hideOnOk: true })}
             {...busyProps(ctx, 'open')}
           >
@@ -214,7 +214,7 @@ function NotRunning({ onRetry }: { onRetry: () => void }) {
       <p className="text-xs text-p-muted">
         Run: <code className="rounded bg-p-idle-bg px-1.5 py-0.5 font-mono text-[11px] text-p-fg select-text">ads tray</code>
       </p>
-      <button type="button" onClick={onRetry} className={`${btnBase} mt-1 rounded-[var(--p-r-btn)] border border-p-btn-line bg-p-btn px-2.5 font-medium hover:bg-p-hover`}>
+      <button type="button" onClick={onRetry} className={`${btnBase} mt-1 rounded-[var(--p-r-btn)] border border-p-btn-line bg-p-btn px-2.5 font-medium hover:border-p-btn-line-hover hover:bg-p-btn-hover`}>
         Try again
       </button>
     </div>
@@ -283,7 +283,7 @@ function TerminalSwitch({ snap, ctx, setSnap }: { snap: GlanceSnapshot; ctx: Ctx
             aria-pressed={on}
             onClick={() => pick(t)}
             {...busyProps(ctx, 'terminal')}
-            className={`${btnBase} h-7 rounded-[calc(var(--p-r-btn)-2px)] px-2 text-[11px] font-medium ${on ? 'seg-shadow bg-p-seg-on text-p-fg' : 'text-p-muted hover:text-p-fg'}`}
+            className={`${btnBase} h-7 rounded-[calc(var(--p-r-btn)-2px)] px-2 text-[11px] font-medium ${on ? 'seg-shadow bg-p-seg-on text-p-fg' : 'text-p-muted hover:bg-p-hover hover:text-p-fg'}`}
           >
             {terminalLabel(t)}
           </button>
@@ -388,12 +388,12 @@ function ProfileCard({ p, index, showCost, ctx, open, toggle }: { p: GlanceProfi
               title={pr.path}
               onClick={() => start(pr.path)}
               {...busyProps(ctx, key)}
-              className={`${chip} max-w-full border border-p-btn-line bg-p-chip hover:bg-p-hover`}
+              className={`${chip} max-w-full border border-p-btn-line bg-p-chip hover:border-p-btn-line-hover hover:bg-p-btn-hover`}
             >
               <span className="truncate">{pr.name}</span>
             </button>
           ))}
-          <button type="button" title="Start in your home folder" onClick={() => start(HOME_CWD)} {...busyProps(ctx, key)} className={`${chip} border border-p-btn-line bg-p-chip hover:bg-p-hover`}>
+          <button type="button" title="Start in your home folder" onClick={() => start(HOME_CWD)} {...busyProps(ctx, key)} className={`${chip} border border-p-btn-line bg-p-chip hover:border-p-btn-line-hover hover:bg-p-btn-hover`}>
             Home folder
           </button>
           <button
@@ -522,7 +522,7 @@ function Footer({ snap, ctx }: { snap: GlanceSnapshot; ctx: Ctx }) {
             onClick={() => ctx.run('sync', { op: 'syncNow' })}
             {...busyProps(ctx, 'sync')}
             disabled={ctx.pending !== null || snap.sync.state === 'syncing'}
-            className={`${btnBase} rounded-[var(--p-r-btn)] border border-p-btn-line bg-p-btn px-2.5 font-medium text-p-fg hover:bg-p-hover`}
+            className={`${btnBase} rounded-[var(--p-r-btn)] border border-p-btn-line bg-p-btn px-2.5 font-medium text-p-fg hover:border-p-btn-line-hover hover:bg-p-btn-hover`}
           >
             {ctx.pending === 'sync' ? 'Syncing…' : 'Sync now'}
           </button>
