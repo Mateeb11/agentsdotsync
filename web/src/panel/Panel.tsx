@@ -369,14 +369,19 @@ function ProfileCard({ p, index, showCost, ctx, open, toggle }: { p: GlanceProfi
         </span>
         <button
           type="button"
-          aria-label={`Start ${p.name}`}
+          aria-label={`Start ${p.name}: choose a folder`}
+          aria-haspopup="true"
           aria-expanded={open}
           aria-controls={chipsId}
           onClick={toggle}
           disabled={ctx.pending !== null}
-          className={`${btnBase} rounded-[var(--p-r-btn)] bg-p-accent px-2.5 font-semibold text-white hover:bg-p-accent-hover`}
+          className={`${btnBase} gap-1 rounded-[var(--p-r-btn)] pr-1.5 pl-2.5 font-semibold text-white ${open ? 'bg-p-accent-hover shadow-[inset_0_1px_2px_rgba(0,0,0,0.25)]' : 'bg-p-accent hover:bg-p-accent-hover'}`}
         >
           Start
+          {/* A dropdown, not an action: the chevron shows it opens the folder list (and flips while open). */}
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={`transition-transform duration-150 ${open ? 'rotate-180' : ''}`}>
+            <path d="m6 9 6 6 6-6" />
+          </svg>
         </button>
       </div>
       {open ? (
