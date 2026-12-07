@@ -170,9 +170,9 @@ function InlineError({ msg, className = '' }: { msg?: string; className?: string
 
 function Logo() {
   return (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--p-accent)" strokeWidth="2" aria-hidden="true" className="shrink-0">
-      <circle cx="12" cy="12" r="9" />
-      <circle cx="12" cy="12" r="3" fill="var(--p-accent)" />
+    // The app's mark: a squared dot (same shape as the menu bar icon).
+    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" className="shrink-0">
+      <rect x="5" y="5" width="14" height="14" rx="3.5" fill="var(--p-accent)" />
     </svg>
   )
 }
