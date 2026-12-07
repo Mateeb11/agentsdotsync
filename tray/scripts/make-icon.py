@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """Writes src-tauri/icons/icon.png (app icon Tauri's build needs). Same glyph as the tray icon (src/icon.rs):
-a ring with a dot in the middle. Standard library only. Run: python3 tray/scripts/make-icon.py"""
+a squared dot (a "." with rounded corners). Standard library only. Run: python3 tray/scripts/make-icon.py"""
 import math, os, struct, zlib
 
 def glyph(size, rgb):
     c = (size - 1) / 2
-    ring_r, ring_w, dot_r = size * 0.36, size * 0.11, size * 0.14
+    h, r = size * 0.205, size * 0.09  # half side, corner radius (as in src/icon.rs)
     rows = []
     for y in range(size):
         row = bytearray([0])  # filter: none
         for x in range(size):
-            d = math.hypot(x - c, y - c)
-            a = max(0.0, min(1.0, ring_w / 2 + 0.5 - abs(d - ring_r)))
-            a = max(a, max(0.0, min(1.0, dot_r + 0.5 - d)))
+            qx, qy = abs(x - c) - (h - r), abs(y - c) - (h - r)
+            d = math.hypot(max(qx, 0), max(qy, 0)) + min(max(qx, qy), 0) - r
+            a = max(0.0, min(1.0, 0.5 - d))
             row += bytes(rgb) + bytes([round(a * 255)])
         rows.append(bytes(row))
     return b"".join(rows)

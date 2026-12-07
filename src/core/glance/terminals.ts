@@ -55,6 +55,15 @@ export const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/
 
+/** A leading `~` or `~/` → the user's home folder (`~user/…` and everything else unchanged). Callers (menu bar panel,
+ *  socket, CLI) may send `~`; folders are validated after this. */
+export function expandHome(p: string, home: string = os.homedir()): string {
+  if (p === '~') return home
+  // Join in the home folder's own style (a POSIX home stays POSIX even when this runs on Windows, and vice versa).
+  if (p.startsWith('~/')) return (/^[A-Za-z]:[\\/]|\\/.test(home) ? path.win32 : path.posix).join(home, p.slice(2))
+  return p
+}
+
 function checkInputs(cwd: string, command: string) {
   if (!START_COMMAND_RE.test(command)) throw new LaunchError(`Refusing to start "${command}": not a profile start command`)
   if (!path.isAbsolute(cwd) || CONTROL_CHARS.test(cwd)) throw new LaunchError(`Folder must be an absolute path: ${cwd}`)
@@ -90,10 +99,11 @@ export interface LaunchResult {
 
 /** Opens `terminal` in `cwd` and runs `command` in the user's interactive shell. Throws LaunchError on failure. */
 export async function launchInTerminal(opts: LaunchOptions): Promise<LaunchResult> {
-  const { terminal, cwd, command } = opts
+  const { terminal, command } = opts
+  const home = opts.home ?? os.homedir()
+  const cwd = expandHome(opts.cwd, home)
   checkInputs(cwd, command)
   const exec = opts.exec ?? realExec
-  const home = opts.home ?? os.homedir()
   const exists = opts.exists ?? existsSync
   const env = opts.env ?? process.env
   const title = (opts.title ?? `${command} · ${path.basename(cwd)}`).replace(CONTROL_CHARS, ' ').slice(0, 80)
@@ -309,7 +319,7 @@ export async function startCommand(profile: string | undefined, o: { cwd?: strin
   }
   try {
     const command = await resolveStartCommand(profile, profilesEnv())
-    const cwd = path.resolve(o.cwd ?? process.cwd())
+    const cwd = path.resolve(o.cwd === undefined ? process.cwd() : expandHome(o.cwd))
     const { available, chosen } = detectTerminals({ setting: (await loadSettings()).tray.terminal })
     const terminal = (o.terminal as TerminalId | undefined) ?? chosen
     if (!terminal) throw new LaunchError('No supported terminal found (macOS only for now)')

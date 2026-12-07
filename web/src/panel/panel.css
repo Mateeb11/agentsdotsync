@@ -1,0 +1,233 @@
+/* Menu bar panel styles. Tailwind scans only this folder (small CSS); light/dark follows the system
+   (prefers-color-scheme), independent of the web app's theme toggle. Colours from the approved panel design. */
+@import "tailwindcss" source(none);
+@source "./";
+
+/* The app's font (Geist), latin subsets only to keep the embedded bundle small. */
+@font-face {
+  font-family: 'Geist Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('@fontsource-variable/geist/files/geist-latin-ext-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Geist Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('@fontsource-variable/geist/files/geist-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@theme inline {
+  --color-p-card: var(--p-card);
+  --color-p-line: var(--p-line);
+  --color-p-fg: var(--p-fg);
+  --color-p-muted: var(--p-muted);
+  --color-p-surface: var(--p-surface);
+  --color-p-surface-line: var(--p-surface-line);
+  --color-p-btn: var(--p-btn);
+  --color-p-btn-line: var(--p-btn-line);
+  --color-p-hover: var(--p-hover);
+  --color-p-btn-hover: var(--p-btn-hover);
+  --color-p-btn-line-hover: var(--p-btn-line-hover);
+  --color-p-chip: var(--p-chip);
+  --color-p-dash: var(--p-dash);
+  --color-p-seg: var(--p-seg);
+  --color-p-seg-on: var(--p-seg-on);
+  --color-p-accent: var(--p-accent);
+  --color-p-accent-hover: var(--p-accent-hover);
+  --color-p-link: var(--p-link);
+  --color-p-ok-bg: var(--p-ok-bg);
+  --color-p-ok-fg: var(--p-ok-fg);
+  --color-p-ok-dot: var(--p-ok-dot);
+  --color-p-idle-bg: var(--p-idle-bg);
+  --color-p-off-dot: var(--p-off-dot);
+  --color-p-warn-bg: var(--p-warn-bg);
+  --color-p-warn-line: var(--p-warn-line);
+  --color-p-warn-icon: var(--p-warn-icon);
+  --color-p-warn-fg: var(--p-warn-fg);
+  --color-p-warn-act: var(--p-warn-act);
+  --color-p-warn-dot: var(--p-warn-dot);
+  --color-p-err-bg: var(--p-err-bg);
+  --color-p-err-line: var(--p-err-line);
+  --color-p-err-icon: var(--p-err-icon);
+  --color-p-err-fg: var(--p-err-fg);
+  --color-p-err-act: var(--p-err-act);
+  --color-p-err: var(--p-err);
+}
+
+:root {
+  color-scheme: light dark;
+  --p-font: 'Geist Variable', system-ui, sans-serif;
+  --p-r-card: 14px;
+  --p-r-box: 10px;
+  --p-r-btn: 8px;
+  --p-r-chip: 7px;
+
+  --p-backdrop: #e9e7f0;
+  --p-card: rgba(250, 249, 252, 0.98);
+  --p-line: rgba(0, 0, 0, 0.1);
+  --p-fg: #1c1a24;
+  --p-muted: #5f5a6e;
+  --p-surface: #ffffff;
+  --p-surface-line: rgba(0, 0, 0, 0.07);
+  --p-btn: #ffffff;
+  --p-btn-line: rgba(0, 0, 0, 0.12);
+  --p-hover: rgba(0, 0, 0, 0.05);
+  --p-btn-hover: #f0edf7;
+  --p-btn-line-hover: rgba(0, 0, 0, 0.22);
+  --p-chip: #faf9fc;
+  --p-dash: rgba(0, 0, 0, 0.25);
+  --p-seg: rgba(0, 0, 0, 0.06);
+  --p-seg-on: #ffffff;
+  --p-seg-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+  --p-accent: #6d28d9;
+  --p-accent-hover: #5b21b6;
+  --p-link: #5b21b6;
+  --p-ok-bg: #dcfce7;
+  --p-ok-fg: #166534;
+  --p-ok-dot: #16a34a;
+  --p-idle-bg: rgba(0, 0, 0, 0.05);
+  --p-off-dot: #a8a3b5;
+  --p-warn-bg: #fff7ed;
+  --p-warn-line: #fed7aa;
+  --p-warn-icon: #c2410c;
+  --p-warn-fg: #7c2d12;
+  --p-warn-act: #9a3412;
+  --p-warn-dot: #d97706;
+  --p-err-bg: #fef2f2;
+  --p-err-line: #fecaca;
+  --p-err-icon: #dc2626;
+  --p-err-fg: #7f1d1d;
+  --p-err-act: #b91c1c;
+  --p-err: #dc2626;
+
+  /* Profile colours (tile background, tile letter, share bar), by position. */
+  --p-t0-bg: #ede9fe; --p-t0-fg: #5b21b6; --p-t0-bar: #6d28d9;
+  --p-t1-bg: #dbeafe; --p-t1-fg: #1e40af; --p-t1-bar: #3b82f6;
+  --p-t2-bg: #ccfbf1; --p-t2-fg: #115e59; --p-t2-bar: #14b8a6;
+  --p-t3-bg: #fef3c7; --p-t3-fg: #92400e; --p-t3-bar: #f59e0b;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --p-backdrop: #141218;
+    --p-card: rgba(36, 33, 44, 0.98);
+    --p-line: rgba(255, 255, 255, 0.12);
+    --p-fg: #f1eff6;
+    --p-muted: #b3adc2;
+    --p-surface: rgba(255, 255, 255, 0.05);
+    --p-surface-line: rgba(255, 255, 255, 0.09);
+    --p-btn: rgba(255, 255, 255, 0.08);
+    --p-btn-line: rgba(255, 255, 255, 0.16);
+    --p-hover: rgba(255, 255, 255, 0.08);
+    --p-btn-hover: rgba(255, 255, 255, 0.16);
+    --p-btn-line-hover: rgba(255, 255, 255, 0.28);
+    --p-chip: rgba(255, 255, 255, 0.06);
+    --p-dash: rgba(255, 255, 255, 0.3);
+    --p-seg: rgba(255, 255, 255, 0.08);
+    --p-seg-on: rgba(255, 255, 255, 0.16);
+    --p-seg-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --p-accent: #8b5cf6;
+    --p-accent-hover: #7c3aed;
+    --p-link: #c4b5fd;
+    --p-ok-bg: rgba(22, 163, 74, 0.22);
+    --p-ok-fg: #bbf7d0;
+    --p-ok-dot: #4ade80;
+    --p-idle-bg: rgba(255, 255, 255, 0.07);
+    --p-off-dot: #7d7790;
+    --p-warn-bg: rgba(234, 88, 12, 0.14);
+    --p-warn-line: rgba(251, 146, 60, 0.35);
+    --p-warn-icon: #fdba74;
+    --p-warn-fg: #fed7aa;
+    --p-warn-act: #fdba74;
+    --p-warn-dot: #fbbf24;
+    --p-err-bg: rgba(220, 38, 38, 0.16);
+    --p-err-line: rgba(248, 113, 113, 0.35);
+    --p-err-icon: #fca5a5;
+    --p-err-fg: #fecaca;
+    --p-err-act: #fca5a5;
+    --p-err: #f87171;
+
+    --p-t0-bg: rgba(139, 92, 246, 0.25); --p-t0-fg: #ddd6fe; --p-t0-bar: #8b5cf6;
+    --p-t1-bg: rgba(59, 130, 246, 0.25); --p-t1-fg: #bfdbfe; --p-t1-bar: #60a5fa;
+    --p-t2-bg: rgba(20, 184, 166, 0.25); --p-t2-fg: #99f6e4; --p-t2-bar: #2dd4bf;
+    --p-t3-bg: rgba(245, 158, 11, 0.25); --p-t3-fg: #fde68a; --p-t3-bar: #fbbf24;
+  }
+}
+
+/* Windows 11 flyout: smaller radii, Segoe, Windows accent. */
+:root[data-os='windows'] {
+  --p-r-card: 8px;
+  --p-r-box: 6px;
+  --p-r-btn: 4px;
+  --p-r-chip: 4px;
+  --p-backdrop: #dfe6ee;
+  --p-card: rgba(243, 243, 243, 0.98);
+  --p-accent: #005fb8;
+  --p-accent-hover: #004a91;
+  --p-link: #005fb8;
+  --p-font: 'Segoe UI Variable', 'Segoe UI', 'Geist Variable', system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-os='windows'] {
+    --p-backdrop: #1c1c1c;
+    --p-card: rgba(44, 44, 44, 0.98);
+    --p-accent: #3b8eea;
+    --p-accent-hover: #2b7bd6;
+    --p-link: #60cdff;
+  }
+}
+
+html,
+body {
+  margin: 0;
+  background: transparent;
+  overflow: hidden;
+}
+body {
+  font-family: var(--p-font);
+  color: var(--p-fg);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+/* Everything clickable shows the hand cursor (Tailwind v4 leaves buttons on the arrow). */
+button:not(:disabled),
+a[href] {
+  cursor: pointer;
+}
+
+/* Browser preview only: show the panel on a desktop-like backdrop. */
+:root.preview,
+:root.preview body {
+  background: var(--p-backdrop);
+}
+:root.preview body {
+  padding: 10px;
+}
+:root.preview #panel-root > div {
+  max-height: min(640px, calc(100vh - 20px));
+  box-shadow: 0 18px 50px rgba(30, 20, 60, 0.22);
+}
+
+@utility focus-ring {
+  outline: none;
+  &:focus-visible {
+    outline: 2px solid var(--p-accent);
+    outline-offset: 2px;
+  }
+}
+
+@utility seg-shadow {
+  box-shadow: var(--p-seg-shadow);
+}
+
+@utility thin-scroll {
+  scrollbar-width: thin;
+}

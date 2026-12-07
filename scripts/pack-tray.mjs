@@ -39,6 +39,12 @@ const candidates = values.from ? [path.resolve(values.from)] : [...hostBuild, pa
 const src = candidates.find((c) => existsSync(c))
 if (!src) fail(`no built binary for ${arch}; looked at:\n  ${candidates.join('\n  ')}\nBuild it with: cargo build --release --target ${spec.triple} (in tray/src-tauri)`)
 
+// The binary embeds tray/dist (the panel). Without a panel build, tray/src-tauri/build.rs writes a placeholder page;
+// refuse to pack a binary built from that.
+const panelIndex = path.join(ROOT, 'tray', 'dist', 'index.html')
+if (!existsSync(panelIndex) || readFileSync(panelIndex, 'utf8').includes('Build the panel:'))
+  fail('tray/dist has no built panel. Run: npm --prefix web run build:panel, then rebuild the binary (or use npm run build:tray).')
+
 const pkgDir = path.join(ROOT, 'npm', `tray-darwin-${arch}`)
 const pkg = JSON.parse(readFileSync(path.join(pkgDir, 'package.json'), 'utf8'))
 const root = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'))

@@ -121,6 +121,13 @@ pub fn read(path: &Path) -> Result<GlanceSnapshot, String> {
     parse(&text).map_err(|e| e.to_string())
 }
 
+/// The file as raw JSON (for the panel, so fields this mirror doesn't know still pass through). None if the file is
+/// missing or isn't valid JSON.
+pub fn read_raw(path: &Path) -> Option<serde_json::Value> {
+    let text = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

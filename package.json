@@ -47,7 +47,7 @@
     "test": "vitest run",
     "typecheck": "tsc -p .",
     "prepublishOnly": "npm test && npm run build",
-    "build:tray": "cargo build --release --manifest-path tray/src-tauri/Cargo.toml && node scripts/pack-tray.mjs"
+    "build:tray": "npm --prefix web run build:panel && cargo build --release --manifest-path tray/src-tauri/Cargo.toml && node scripts/pack-tray.mjs"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.6",

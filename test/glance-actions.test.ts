@@ -91,6 +91,21 @@ describe('startProfile / startClaude', () => {
     expect(t.notes).toEqual([])
   })
 
+  it('resolves a leading ~ to the home folder', async () => {
+    const t = harness()
+    t.ctx.home = '/Users/me'
+    await t.h.startClaude({ id: 1, op: 'startClaude', profile: 'work', cwd: '~' })
+    await startProfile(t.ctx, 'work', '~/a b/proj')
+    await startProfile(t.ctx, 'work', '/x/~')
+    await startProfile(t.ctx, 'work', '~other/x')
+    expect(t.launches.map((l) => [l.cwd, l.title])).toEqual([
+      ['/Users/me', 'work · me'],
+      ['/Users/me/a b/proj', 'work · proj'],
+      ['/x/~', 'work · ~'],
+      ['~other/x', 'work · x'],
+    ])
+  })
+
   it('honours the request terminal; falls back to the first available when none is chosen', async () => {
     const t = harness(snap({ terminals: { available: ['ghostty', 'terminal'], chosen: null } }))
     await startProfile(t.ctx, 'work', '/tmp', 'terminal')
