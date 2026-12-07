@@ -8,5 +8,5 @@ tray/src-tauri/target/
 
 # tray binaries copied in by scripts/pack-tray.mjs (built in CI, published as optional packages)
 npm/*/bin/
-# the tray's placeholder frontendDist must be committed (tauri-build fails without it); `dist` above would hide it
-!tray/dist/
+# the built menu bar panel (npm --prefix web run build:panel); tray/src-tauri/build.rs writes a placeholder if missing
+tray/dist/

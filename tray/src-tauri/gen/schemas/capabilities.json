@@ -1,1 +1,1 @@
-{}
+{"panel":{"identifier":"panel","description":"The menu bar panel: listen to events and call the bridge commands in tray/BRIDGE.md, nothing else.","local":true,"windows":["panel"],"permissions":["core:event:allow-listen","core:event:allow-unlisten","allow-glance-snapshot","allow-glance-request","allow-panel-hide","allow-panel-resize"]}}

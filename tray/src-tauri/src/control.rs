@@ -7,8 +7,9 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
-/// The ops the tray sends (a subset of ControlRequest).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// The ops the tray sends (a subset of ControlRequest), from the native menu and from the panel (`glance_request`
+/// deserializes the panel's JSON into this, so it is also the panel's allow-list). Unknown fields are ignored.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum Op {
     /// `terminal: None` → the service's chosen terminal.
@@ -32,6 +33,8 @@ pub enum Op {
         page: Option<String>,
     },
     SetTerminal { terminal: String },
+    /// Rebuild glance.json now.
+    Refresh,
 }
 
 impl Op {
@@ -43,6 +46,13 @@ impl Op {
             _ => Duration::from_secs(10),
         }
     }
+}
+
+/// Why a request failed: the service isn't there at all, or it answered/broke mid-way.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SendError {
+    Unreachable(String),
+    Failed(String),
 }
 
 #[derive(Debug, Serialize)]
@@ -77,17 +87,26 @@ pub fn parse_response(line: &str) -> Result<(), String> {
 }
 
 pub fn send(socket: &Path, id: u64, op: &Op) -> Result<(), String> {
-    let timeout = Some(op.timeout());
-    let mut stream = UnixStream::connect(socket).map_err(|e| format!("service not reachable ({e})"))?;
-    stream.set_read_timeout(timeout).map_err(|e| e.to_string())?;
-    stream.set_write_timeout(timeout).map_err(|e| e.to_string())?;
-    stream.write_all(request_line(id, op).as_bytes()).map_err(|e| e.to_string())?;
-    let mut line = String::new();
-    BufReader::new(stream).read_line(&mut line).map_err(|e| format!("no reply ({e})"))?;
-    if line.is_empty() {
-        return Err("service closed the connection".into());
-    }
+    let line = exchange(socket, &request_line(id, op), op.timeout()).map_err(|e| match e {
+        SendError::Unreachable(m) => format!("service not reachable ({m})"),
+        SendError::Failed(m) => m,
+    })?;
     parse_response(&line)
+}
+
+/// Sends one request line (must end in `\n`) and returns the raw reply line.
+pub fn exchange(socket: &Path, line: &str, timeout: Duration) -> Result<String, SendError> {
+    let failed = |e: std::io::Error| SendError::Failed(e.to_string());
+    let mut stream = UnixStream::connect(socket).map_err(|e| SendError::Unreachable(e.to_string()))?;
+    stream.set_read_timeout(Some(timeout)).map_err(failed)?;
+    stream.set_write_timeout(Some(timeout)).map_err(failed)?;
+    stream.write_all(line.as_bytes()).map_err(failed)?;
+    let mut reply = String::new();
+    BufReader::new(stream).read_line(&mut reply).map_err(|e| SendError::Failed(format!("no reply ({e})")))?;
+    if reply.is_empty() {
+        return Err(SendError::Failed("service closed the connection".into()));
+    }
+    Ok(reply)
 }
 
 #[cfg(test)]
@@ -107,6 +126,7 @@ mod tests {
         assert_eq!(request_line(9, &Op::PauseSync), "{\"id\":9,\"op\":\"pauseSync\"}\n");
         assert_eq!(request_line(10, &Op::ResumeSync), "{\"id\":10,\"op\":\"resumeSync\"}\n");
         assert_eq!(request_line(2, &Op::SyncNow), "{\"id\":2,\"op\":\"syncNow\"}\n");
+        assert_eq!(request_line(11, &Op::Refresh), "{\"id\":11,\"op\":\"refresh\"}\n");
         assert_eq!(request_line(5, &Op::SetTerminal { terminal: "ghostty".into() }), "{\"id\":5,\"op\":\"setTerminal\",\"terminal\":\"ghostty\"}\n");
         assert_eq!(request_line(3, &Op::OpenUi { page: None }), "{\"id\":3,\"op\":\"openUi\"}\n");
         assert_eq!(
@@ -119,6 +139,9 @@ mod tests {
     fn folder_picker_waits_for_the_user() {
         assert!(Op::ChooseFolderAndStart { profile: "w".into(), terminal: None }.timeout() >= Duration::from_secs(3_600));
         assert_eq!(Op::PauseSync.timeout(), Duration::from_secs(10));
+        assert_eq!(Op::SyncNow.timeout(), Duration::from_secs(120));
+        assert_eq!(Op::StartClaude { profile: "w".into(), cwd: "/".into(), terminal: None }.timeout(), Duration::from_secs(120));
+        assert_eq!(Op::Refresh.timeout(), Duration::from_secs(10));
     }
 
     #[test]

@@ -5,7 +5,7 @@ import path from 'node:path'
 import { realExec, type ExecFn } from '../profiles/paths.js'
 import { updateSettings } from '../settings.js'
 import { sendNotification } from './notify.js'
-import { launchInTerminal, LaunchError, type LaunchResult } from './terminals.js'
+import { expandHome, launchInTerminal, LaunchError, type LaunchResult } from './terminals.js'
 import type { ControlRequest, GlanceSnapshot, TerminalId } from './types.js'
 
 export interface ActionContext {
@@ -17,12 +17,16 @@ export interface ActionContext {
   /** Shows a notification. Default: macOS notification through `exec`. */
   notify?: (message: string) => void | Promise<void>
   log?: (line: string) => void
+  /** For a `~` / `~/…` cwd. Default os.homedir(). */
+  home?: string
 }
 
 type Req<K extends ControlRequest['op']> = Extract<ControlRequest, { op: K }>
 
-/** Starts `profile`'s start command in `cwd` (terminal: the request's, else the chosen one, else the first found). */
-export async function startProfile(ctx: ActionContext, profile: string, cwd: string, terminal?: TerminalId): Promise<LaunchResult> {
+/** Starts `profile`'s start command in `cwd` (a leading `~` is the user's home; terminal: the request's, else the
+ *  chosen one, else the first found). */
+export async function startProfile(ctx: ActionContext, profile: string, requestedCwd: string, terminal?: TerminalId): Promise<LaunchResult> {
+  const cwd = expandHome(requestedCwd, ctx.home)
   const s = ctx.service.current() ?? (await ctx.service.refresh())
   const prof = s.profiles.find((x) => x.name === profile)
   if (!prof) throw new Error(`No profile named "${profile}".`)

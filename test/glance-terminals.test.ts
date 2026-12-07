@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { ExecFn, ExecResult } from '../src/core/profiles/paths.js'
-import { detectTerminals, launchInTerminal, LaunchError, resolveStartCommand, shq, START_COMMAND_RE } from '../src/core/glance/terminals.js'
+import { detectTerminals, expandHome, launchInTerminal, LaunchError, resolveStartCommand, shq, START_COMMAND_RE } from '../src/core/glance/terminals.js'
 
 // Menu bar features are macOS-only for now (Unix sockets, /tmp, app bundles): not run on Windows.
 const IS_WIN = process.platform === 'win32'
@@ -69,6 +69,23 @@ describe.skipIf(IS_WIN)('launchInTerminal: input checks', () => {
       await expect(launchInTerminal({ ...base, terminal: 'terminal', cwd: dir, command: bad, exec })).rejects.toThrow(LaunchError)
       expect(calls).toEqual([])
     }
+  })
+
+  it('resolves a leading ~ with the home folder before checking the folder', async () => {
+    expect(expandHome('~', '/Users/me')).toBe('/Users/me')
+    expect(expandHome('~/a b/c', '/Users/me/')).toBe('/Users/me/a b/c')
+    expect(expandHome('~other/x', '/Users/me')).toBe('~other/x')
+    expect(expandHome('/x/~', '/Users/me')).toBe('/x/~')
+    expect(expandHome('~')).toBe(os.homedir())
+    const home = tmp()
+    mkdirSync(path.join(home, 'proj'))
+    for (const [cwd, dir] of [['~', home], ['~/proj', path.join(home, 'proj')]]) {
+      const { exec, calls } = fakeExec()
+      await launchInTerminal({ ...base, home, terminal: 'terminal', cwd, command: 'claude', exec })
+      expect(calls[0][1].at(-1)).toBe(`cd ${shq(dir)} && claude`)
+    }
+    const { exec } = fakeExec()
+    await expect(launchInTerminal({ ...base, home, terminal: 'terminal', cwd: '~/missing', command: 'claude', exec })).rejects.toThrow(`Folder not found: ${path.join(home, 'missing')}`)
   })
 
   it('needs an existing absolute folder', async () => {

@@ -41,6 +41,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      # The panel (web/src/panel) is embedded in the binary: build it into tray/dist before cargo.
+      - run: npm --prefix web ci
+      - run: npm --prefix web run build:panel
       - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: actions/cache@v4
         with:

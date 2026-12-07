@@ -86,6 +86,7 @@ export type ControlRequest =
   | { id: number; op: 'snapshot' }
   | { id: number; op: 'refresh' }
   | { id: number; op: 'syncNow' }
+  /** `cwd`: an absolute folder, or `~` / `~/…` for the user's home. */
   | { id: number; op: 'startClaude'; profile: string; cwd: string; terminal?: TerminalId }
   | { id: number; op: 'openUi'; page?: string }
   | { id: number; op: 'setTerminal'; terminal: TerminalId }

@@ -1,13 +1,18 @@
-//! AgentsDotSync menu bar app (Phase 4, bare minimum): a native tray menu built from the glance snapshot that the
-//! Node glance service writes; actions go to the service's control socket. No logic duplicated from Node.
+//! AgentsDotSync menu bar app (Phase 4): left click on the icon opens a web panel (tray/BRIDGE.md), right click the
+//! native menu, both built from the glance snapshot that the Node glance service writes; actions go to the
+//! service's control socket. No logic duplicated from Node.
 
+mod bridge;
 mod control;
 mod icon;
 mod model;
+mod panel;
+mod placement;
 mod snapshot;
 
 use model::{Action, MenuEntry};
 use snapshot::GlanceSnapshot;
+use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -30,6 +35,9 @@ struct Args {
 #[derive(Default)]
 struct State {
     snapshot: Option<GlanceSnapshot>,
+    /// The latest glance.json as raw JSON (for the panel; unknown fields pass through): None until the watcher has
+    /// read it once, then Some(None) while there is no (valid) file.
+    raw: Option<Option<serde_json::Value>>,
     last_error: Option<String>,
     actions: HashMap<String, Action>,
     next_request: u64,
@@ -96,6 +104,13 @@ fn now_ms() -> i64 {
 }
 
 impl App {
+    /// Next request id plus the socket to send it to.
+    fn next_request(&self) -> (u64, PathBuf) {
+        let mut st = self.state.lock().unwrap();
+        st.next_request += 1;
+        (st.next_request, self.socket_path(st.snapshot.as_ref()))
+    }
+
     fn socket_path(&self, snapshot: Option<&GlanceSnapshot>) -> PathBuf {
         if let Some(s) = &self.args.socket {
             return s.clone();
@@ -196,8 +211,8 @@ fn mtime(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
-/// Polls the snapshot's mtime (cheap) and rebuilds the menu when it changes or disappears. The menu is also rebuilt
-/// once a minute so "last x min ago" stays current.
+/// Polls the snapshot's mtime (cheap) and, when it changes or disappears, rebuilds the menu and sends the new
+/// snapshot to the panel (if visible). The menu is also rebuilt once a minute so "last x min ago" stays current.
 fn watch(app: AppHandle) {
     let mut seen: Option<Option<SystemTime>> = None;
     let mut ticks = 0u32;
@@ -206,8 +221,15 @@ fn watch(app: AppHandle) {
         let changed = seen != Some(current);
         if changed {
             seen = Some(current);
-            let snap = snapshot::read(&app.state::<App>().args.status).ok();
-            app.state::<App>().state.lock().unwrap().snapshot = snap;
+            let raw = snapshot::read_raw(&app.state::<App>().args.status);
+            let snap = raw.as_ref().and_then(|v| GlanceSnapshot::deserialize(v).ok());
+            {
+                let me = app.state::<App>();
+                let mut st = me.state.lock().unwrap();
+                st.snapshot = snap;
+                st.raw = Some(raw.clone());
+            }
+            panel::emit_snapshot(&app, &raw);
         }
         if changed || ticks % 30 == 0 {
             refresh(&app);
@@ -239,6 +261,38 @@ fn dump_menu(args: &Args) {
     print(&model::build(snap.as_ref(), &ctx), 0);
 }
 
+/// Panel bridge: the current glance.json as raw JSON (unknown fields pass through), or null if there is none. Served
+/// from the watcher's copy; the file is read only before the watcher's first pass.
+#[tauri::command]
+async fn glance_snapshot(app: AppHandle) -> Option<serde_json::Value> {
+    let me = app.state::<App>();
+    if let Some(raw) = me.state.lock().unwrap().raw.clone() {
+        return raw;
+    }
+    let path = me.args.status.clone();
+    tauri::async_runtime::spawn_blocking(move || snapshot::read_raw(&path)).await.ok().flatten()
+}
+
+/// Panel bridge: an allow-listed ControlRequest (without id) → `{ok, result|error}`. Never fails.
+#[tauri::command]
+async fn glance_request(app: AppHandle, req: serde_json::Value) -> serde_json::Value {
+    let (id, socket) = app.state::<App>().next_request();
+    tauri::async_runtime::spawn_blocking(move || bridge::request(&socket, req, id))
+        .await
+        .unwrap_or_else(|e| bridge::failure(&e.to_string()))
+}
+
+#[tauri::command]
+fn panel_hide(app: AppHandle) {
+    panel::hide(&app, false);
+}
+
+/// Panel bridge: fit the window to the content height (logical px, clamped to 120..640).
+#[tauri::command]
+fn panel_resize(app: AppHandle, height: f64) {
+    panel::resize(&app, height);
+}
+
 fn main() {
     let args = parse_args();
     if std::env::args().any(|a| a == "--dump-menu") {
@@ -252,6 +306,8 @@ fn main() {
 
     let app = tauri::Builder::default()
         .manage(App { args, state: Mutex::new(State::default()) })
+        .manage(panel::Panel::default())
+        .invoke_handler(tauri::generate_handler![glance_snapshot, glance_request, panel_hide, panel_resize])
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -263,7 +319,11 @@ fn main() {
                 .icon_templated(Image::new_owned(icon::rgba(), icon::SIZE, icon::SIZE))
                 .tooltip("AgentsDotSync")
                 .menu(&menu)
-                .show_menu_on_left_click(true)
+                // Left click: the panel. Right click (or Control-click on macOS): the native menu. On Linux the tray
+                // delivers no clicks and always shows the menu, so the menu stays the only UI there.
+                .show_menu_on_left_click(false)
+                .show_menu_on_right_click(true)
+                .on_tray_icon_event(|tray, event| panel::on_tray_event(tray.app_handle(), event))
                 .build(app)?;
             std::thread::spawn(move || watch(handle));
             Ok(())
@@ -271,7 +331,7 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("failed to start the AgentsDotSync menu bar app");
 
-    // No windows: keep running until "Quit" calls app.exit().
+    // Keep running when the panel is closed/destroyed: only "Quit" (app.exit) ends the app.
     app.run(|_, event| {
         if let tauri::RunEvent::ExitRequested { code: None, api, .. } = event {
             api.prevent_exit();
