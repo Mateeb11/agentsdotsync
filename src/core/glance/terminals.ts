@@ -59,7 +59,8 @@ const CONTROL_CHARS = /[\u0000-\u001f\u007f]/
  *  socket, CLI) may send `~`; folders are validated after this. */
 export function expandHome(p: string, home: string = os.homedir()): string {
   if (p === '~') return home
-  if (p.startsWith('~/')) return path.join(home, p.slice(2))
+  // Join in the home folder's own style (a POSIX home stays POSIX even when this runs on Windows, and vice versa).
+  if (p.startsWith('~/')) return (/^[A-Za-z]:[\\/]|\\/.test(home) ? path.win32 : path.posix).join(home, p.slice(2))
   return p
 }
 
