@@ -1,8 +1,11 @@
-// CLI subcommands besides the server: `adsync sync` (one-shot) and `adsync daemon [install|uninstall|status]`.
-// Output goes through `out` / `err` so tests can capture it. Secrets are never printed.
+// CLI subcommands besides the server: `adsync sync` (one-shot), `adsync daemon [install|uninstall|status]` and
+// `adsync tray [install|uninstall]`. Output goes through `out` / `err` so tests can capture it. Secrets are never printed.
 
-import { type Settings, forgetSettings, loadSettings } from './core/settings.js'
-import { DEFAULT_INTERVAL_MS, DaemonRunningError, runDaemon, syncProfiles } from './core/sync/daemon.js'
+import { existsSync } from 'node:fs'
+import { rm, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { type Settings, forgetSettings, loadSettings, settingsFile, updateSettings } from './core/settings.js'
+import { DEFAULT_INTERVAL_MS, type DaemonControl, DaemonRunningError, runDaemon, syncProfiles } from './core/sync/daemon.js'
 import { DaemonUnsupportedError, daemonEnv, daemonStatus, installDaemon, logTail, uninstallDaemon, type DaemonEnv } from './core/sync/daemon-install.js'
 import { LockedError, NotSetUpError, type SyncEngine, createSyncEngine } from './core/sync/engine.js'
 import { SyncBusyError } from './core/sync/lock.js'
@@ -98,7 +101,9 @@ export async function daemonCommand(sub: string | undefined, opts: { dryRun?: bo
         process.once('SIGINT', stop)
         process.once('SIGTERM', stop)
         if (process.stdout.isTTY) io.out(`Background sync running (every ${Math.round((opts.intervalMs ?? DEFAULT_INTERVAL_MS) / 60_000)} min). Log: ${(await daemonStatus({ env })).logFile}. Ctrl+C to stop.`)
-        await runDaemon({ signal: ac.signal, intervalMs: opts.intervalMs, echo: !!process.stdout.isTTY })
+        // The daemon also hosts the menu bar's glance service and control socket (and the app, when tray.showAtLogin).
+        const host = async (d: DaemonControl) => (await import('./core/glance/tray.js')).startDaemonGlance(d)
+        await runDaemon({ signal: ac.signal, intervalMs: opts.intervalMs, echo: !!process.stdout.isTTY, host })
         return 0
       }
       case 'install': {
@@ -110,6 +115,7 @@ export async function daemonCommand(sub: string | undefined, opts: { dryRun?: bo
           io.out('Then run:')
           for (const c of r.commands) io.out(`  ${c.join(' ')}`)
         } else {
+          await rm(daemonByTrayFile(env), { force: true }) // installed for sync now, not only for the menu bar
           io.out(`Installed ${r.file} and started background sync.`)
           io.out('It syncs only when cloud.autoSync is on (Settings → Cloud → Background sync).')
         }
@@ -117,6 +123,7 @@ export async function daemonCommand(sub: string | undefined, opts: { dryRun?: bo
       }
       case 'uninstall': {
         const r = await uninstallDaemon({ env })
+        await rm(daemonByTrayFile(env), { force: true })
         io.out(r.removed ? `Stopped background sync and removed ${r.file}.` : 'Background sync was not installed.')
         return 0
       }
@@ -151,6 +158,101 @@ export async function daemonCommand(sub: string | undefined, opts: { dryRun?: bo
   } catch (e) {
     if (e instanceof DaemonRunningError || e instanceof DaemonUnsupportedError) io.err(e.message)
     else io.err(e instanceof Error ? e.message : String(e))
+    return 1
+  }
+}
+
+/** Marks a daemon login item that `adsync tray install` added (it wasn't there for sync), so uninstall can remove it. */
+const daemonByTrayFile = (env: DaemonEnv) => path.join(env.cacheDir, 'daemon-by-tray')
+
+export interface TrayCommandOptions {
+  dryRun?: boolean
+  env?: DaemonEnv
+  io?: CommandIO
+  /** The app binary (default: found like `ads tray`); tests pass null. */
+  bin?: string | null
+}
+
+/**
+ * `adsync tray install|uninstall [--dry-run]`. install: tray.showAtLogin on, and the background service (which starts
+ * the app at login) installed if it isn't. uninstall: the setting off and the app stopped; the background service stays
+ * (it runs sync) unless `tray install` alone added it and background sync is off.
+ */
+export async function trayCommand(sub: string | undefined, opts: TrayCommandOptions = {}): Promise<number> {
+  const io = opts.io ?? consoleIO
+  const env = opts.env ?? daemonEnv()
+  const tray = await import('./core/glance/tray.js')
+  const { hostPaths, whoServes } = await import('./core/glance/host.js')
+  const paths = hostPaths(env.cacheDir)
+  const dry = !!opts.dryRun
+  try {
+    if (sub !== 'install' && sub !== 'uninstall') {
+      io.err(`Unknown tray command: ${sub ?? '(none)'}. Use install or uninstall (start the app with: ads tray).`)
+      return 1
+    }
+    if (env.platform !== 'darwin') {
+      io.err('The menu bar app is macOS only for now. Use: ads status')
+      return 1
+    }
+    const info = await daemonStatus({ env })
+    forgetSettings()
+    const settings = await loadSettings()
+    const marker = daemonByTrayFile(env)
+    if (sub === 'install') {
+      const bin = opts.bin === undefined ? tray.trayBinary() : opts.bin
+      if (dry) {
+        io.out(`Would set tray.showAtLogin = true in ${settingsFile()}${settings.tray.showAtLogin ? ' (already on)' : ''}.`)
+        if (info.installed) io.out(`The background service is already installed (${info.file}); it starts the menu bar app at login.`)
+        else {
+          const r = await installDaemon({ dryRun: true, env })
+          io.out(`The background service (adsync daemon) starts the menu bar app at login. It isn't installed, so this would write ${r.file}:\n`)
+          io.out(r.content)
+          io.out('Then run:')
+          for (const c of r.commands) io.out(`  ${c.join(' ')}`)
+          io.out(`and note in ${marker} that it was added for the menu bar.`)
+          io.out('It syncs only when cloud.autoSync is on.')
+        }
+        if (!bin) io.out('Note: the menu bar app is not built yet: (cd tray/src-tauri && cargo build --release), or set ADS_TRAY_BIN.')
+        io.out('Nothing was changed (dry run).')
+        return 0
+      }
+      await updateSettings({ tray: { showAtLogin: true } })
+      io.out(`Set tray.showAtLogin = true in ${settingsFile()}.`)
+      if (!info.installed) {
+        const r = await installDaemon({ env })
+        await writeFile(marker, new Date().toISOString() + '\n', { mode: 0o600 })
+        io.out(`Installed ${r.file} and started the background service; it starts the menu bar app now and at each login.`)
+        io.out('It syncs only when cloud.autoSync is on.')
+      } else {
+        io.out(`The background service is already installed (${info.file}); it starts the menu bar app at login.`)
+        if ((await whoServes(paths.socket))?.host === 'daemon' && bin) {
+          const r = await tray.launchTrayApp(bin, paths)
+          io.out(r === 'started' ? 'Started the menu bar app.' : 'The menu bar app is already running.')
+        } else io.out('Start it now with: ads tray')
+      }
+      if (!bin) io.out('Note: the menu bar app is not built yet: (cd tray/src-tauri && cargo build --release), or set ADS_TRAY_BIN.')
+      return 0
+    }
+    // uninstall
+    const removeDaemon = info.installed && existsSync(marker) && !settings.cloud.autoSync
+    if (dry) {
+      io.out(`Would set tray.showAtLogin = false in ${settingsFile()} and stop the menu bar app.`)
+      if (removeDaemon) io.out(`Would also remove the background service (${info.file}): "adsync tray install" added it and background sync is off.`)
+      else if (info.installed) io.out(`The background service stays installed (${info.file}): it runs background sync. Remove it with: adsync daemon uninstall`)
+      io.out('Nothing was changed (dry run).')
+      return 0
+    }
+    await updateSettings({ tray: { showAtLogin: false } })
+    const stopped = await tray.stopTrayApp(paths)
+    io.out(`The menu bar app no longer starts at login${stopped ? ' and was stopped' : ''}.`)
+    if (removeDaemon) {
+      const r = await uninstallDaemon({ env })
+      await rm(marker, { force: true })
+      io.out(`Removed the background service too (${r.file}): "adsync tray install" added it and background sync is off.`)
+    } else if (info.installed) io.out(`The background service stays installed (${info.file}): it runs background sync. Remove it with: adsync daemon uninstall`)
+    return 0
+  } catch (e) {
+    io.err(e instanceof Error ? e.message : String(e))
     return 1
   }
 }

@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { daemonCommand, syncCommand } from './commands.js'
+import { daemonCommand, syncCommand, trayCommand } from './commands.js'
 import { loadSettings, settingsFile } from './core/settings.js'
 import { startServer } from './server/app.js'
 
@@ -25,6 +25,9 @@ const { values, positionals } = parseArgs({
     json: { type: 'boolean', default: false },
     yes: { type: 'boolean', short: 'y', default: false },
     ignore: { type: 'string', multiple: true },
+    cwd: { type: 'string' },
+    terminal: { type: 'string' },
+    foreground: { type: 'boolean', default: false },
     help: { type: 'boolean', short: 'h', default: false },
   },
 })
@@ -43,6 +46,9 @@ Usage: agentsdotsync [options]            Start the local UI (short: adsync)
                                          Windows Task Scheduler)
        adsync daemon uninstall           Stop it and remove it
        adsync daemon status [--json]     Installed? Running? Last run, what needs you, log
+       adsync tray [stop]                Show the menu bar app (macOS; same as ads tray) / stop it
+       adsync tray install [--dry-run]   Show it at login (the background service starts it; installed if needed)
+       adsync tray uninstall [--dry-run] Don't show it at login, and stop it (background sync keeps running)
 
 Profiles (several Claude Code accounts side by side):
        ads <profile> [claude args…]      Start claude as that profile (ads work --check: show, start nothing)
@@ -53,6 +59,8 @@ Profiles (several Claude Code accounts side by side):
                                          Manage a hand-written alias here (old lines commented out, not deleted)
        adsync profile add | edit <profile> | remove <profile> [--dry-run] [--yes]
        adsync profile undo               Undo the last profile change
+       adsync start <profile> [--cwd <dir>] [--terminal cmux|ghostty|iterm|terminal]
+                                         Open a new terminal in <dir> (default: here) running that profile
 
 Options:
   --port <n>        Port on 127.0.0.1 (default from settings, else 4417)
@@ -68,8 +76,14 @@ if (command === 'sync') {
 } else if (command === 'profile' || command === 'profiles') {
   const { profileCommand } = await import('./core/profiles/cli.js')
   process.exitCode = await profileCommand(sub, positionals.slice(2), { dryRun: values['dry-run'], yes: values.yes, json: values.json, ignore: values.ignore })
+} else if (command === 'start') {
+  const { startCommand } = await import('./core/glance/terminals.js')
+  process.exitCode = await startCommand(sub, { cwd: values.cwd, terminal: values.terminal })
 } else if (command === 'daemon') {
   process.exitCode = await daemonCommand(sub, { dryRun: values['dry-run'], json: values.json })
+} else if (command === 'tray') {
+  if (sub === 'install' || sub === 'uninstall') process.exitCode = await trayCommand(sub, { dryRun: values['dry-run'] })
+  else process.exitCode = await (await import('./core/glance/tray.js')).trayMain(values.foreground ? ['--foreground'] : positionals.slice(1), { out: (l: string) => console.log(l), err: (l: string) => console.error(l) })
 } else if (command) {
   console.error(`Unknown command: ${command}. See adsync --help.`)
   process.exitCode = 1

@@ -226,8 +226,12 @@ export const COMMAND_NAME_RE = /^[a-zA-Z][a-zA-Z0-9._-]{0,63}$/
 export const RESERVED_COMMANDS = ['claude', 'ads', 'adsync', 'agentsdotsync']
 const WIN_EXT = /\.(cmd|ps1|exe|bat|com)$/i
 
+/** `ads <name>` subcommands; a profile can't use these names. */
+export const RESERVED_PROFILE_NAMES = ['status', 'tray']
+
 export function validateProfileName(name: string, reg: Registry | null, current?: string): string | null {
   if (!PROFILE_NAME_RE.test(name)) return 'Use 1–32 lowercase letters, digits or "-", starting with a letter or digit.'
+  if (RESERVED_PROFILE_NAMES.includes(name)) return `"${name}" is an ads command (ads ${name}); pick another name.`
   if (reg?.profiles.some((p) => p.name === name && p.name !== current)) return `A profile named "${name}" already exists.`
   return null
 }

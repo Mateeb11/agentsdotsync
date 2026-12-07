@@ -13,9 +13,10 @@ import { redactText } from '../../redact.js'
 import { encodeProjectPath, guessProjectPath } from './pathcodec.js'
 import { listSkills } from './skills.js'
 import type { AgentHint } from '../../agents-types.js'
-import { indexSessionAgents, type AgentIndexEntry } from './agents.js'
+import { forgetAgentScans, indexSessionAgents, type AgentIndexEntry } from './agents.js'
 import type { IndexedCommandGroup } from '../../commands-types.js'
 import { CommandTally } from './commands.js'
+import { cloneWith, JsonlScanner } from './jsonl-scan.js'
 
 const CACHE_VERSION = 11 // 11: cost by command (commandGroups)
 const SEARCH_PROMPTS = 40 // prompts kept per session for search
@@ -307,77 +308,119 @@ async function subagentFiles(sessionFile: string): Promise<{ files: string[]; st
   return { files, stamp }
 }
 
-/** Token usage and plan files written in a sub-agent transcript (sub-agents do much of the work). */
-async function scanSubagent(file: string, into: Set<string>, usage: UsageByDay, seen: Set<string>, tools: ToolTally) {
-  const rl = readline.createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity })
-  for await (const line of rl) {
-    const hasUsage = line.includes('"usage"')
-    const hasPlan = line.includes('"file_path"') && /plans?\.md"/i.test(line)
-    const hasTool = line.includes('"tool_use"') || line.includes('"tool_result"')
-    if (!hasUsage && !hasPlan && !hasTool) continue // cheap filter before parsing
-    try {
-      const r = JSON.parse(line) as Rec
-      if (hasUsage) addUsage(r, usage, seen)
-      if (hasTool) tools.add(r)
-      for (const b of blocks(message(r)?.content)) {
-        const fp = (b.input as { file_path?: unknown } | undefined)?.file_path
-        if (b.type === 'tool_use' && WRITE_TOOLS.has(b.name ?? '') && typeof fp === 'string' && PLAN_FILE.test(fp)) into.add(fp)
-      }
-    } catch {
-      // damaged line
+/**
+ * What a sub-agent transcript adds to its session, in file order: the (trimmed) records that carry token usage, the
+ * records with tool calls / failed results, and plan files written. The session replays these after its main file
+ * with the main file's dedupe state, so a reply or tool call already counted (or one in an earlier sub-agent) isn't
+ * counted twice; usage and tool counts go to separate totals, so replaying each list in order equals one pass.
+ */
+interface SubagentLog {
+  usage: Rec[]
+  tools: Rec[]
+  plans: string[]
+}
+
+function subagentLine(log: SubagentLog, line: string) {
+  const hasUsage = line.includes('"usage"')
+  const hasPlan = line.includes('"file_path"') && /plans?\.md"/i.test(line)
+  const hasTool = line.includes('"tool_use"') || line.includes('"tool_result"')
+  if (!hasUsage && !hasPlan && !hasTool) return // cheap filter before parsing
+  try {
+    const r = JSON.parse(line) as Rec
+    const msg = message(r) as { id?: string; model?: string; usage?: unknown; content?: unknown } | null
+    if (hasUsage && r.type === 'assistant' && msg) log.usage.push({ type: r.type, timestamp: r.timestamp, requestId: r.requestId, message: { id: msg.id, model: msg.model, usage: msg.usage } })
+    if (hasTool && (r.type === 'assistant' || r.type === 'user') && msg) {
+      const kept = blocks(msg.content).flatMap((b): Block[] => {
+        if (r.type === 'assistant' && b.type === 'tool_use') return [{ type: b.type, id: b.id, name: b.name, input: { skill: (b.input as { skill?: unknown } | undefined)?.skill } }]
+        if (r.type === 'user' && b.type === 'tool_result' && b.is_error) return [{ type: b.type, tool_use_id: b.tool_use_id, is_error: true }]
+        return []
+      })
+      if (kept.length) log.tools.push({ type: r.type, timestamp: r.timestamp, message: { content: kept } })
     }
+    for (const b of blocks(msg?.content)) {
+      const fp = (b.input as { file_path?: unknown } | undefined)?.file_path
+      if (b.type === 'tool_use' && WRITE_TOOLS.has(b.name ?? '') && typeof fp === 'string' && PLAN_FILE.test(fp)) log.plans.push(fp)
+    }
+  } catch {
+    // damaged line
   }
 }
 
-async function summarize(file: string, projectDir: string, size: number, mtimeMs: number): Promise<CacheEntry> {
-  const id = path.basename(file, '.jsonl')
-  let aiTitle: string | null = null
-  let firstPrompt: string | null = null
-  let startedAt: number | null = null
-  let lastAt: number | null = null
-  let prompts = 0
-  const replyIds = new Set<string>()
-  let replies = 0
-  let model: string | null = null
-  let costUSD: number | null = null
-  let gitBranch: string | null = null
-  let cwd: string | null = null
-  const searchParts: string[] = []
-  const plans = new Set<string>()
-  const usage: UsageByDay = {}
-  const seenReplies = new Set<string>()
-  const seenContext = new Set<string>()
-  const tools = new ToolTally()
-  const commands: CountsByDay = {}
-  const byCommand = new CommandTally()
-  // Declared with `as` so TypeScript doesn't narrow it to null before the loop assigns it.
-  let ctx = null as { tokens: number; peak: number; model: string | null; compactions: number } | null
+const subagentScanner = new JsonlScanner<SubagentLog>({
+  create: () => ({ usage: [], tools: [], plans: [] }),
+  clone: (l) => ({ usage: [...l.usage], tools: [...l.tools], plans: [...l.plans] }), // the records themselves are never changed
+  line: subagentLine,
+  max: 512,
+})
 
-  for await (const r of records(file)) {
-    addUsage(r, usage, seenReplies) // sidechain (sub-agent) replies use tokens too
-    tools.add(r)
-    byCommand.add(r)
-    const c = replyContext(r, seenContext)
-    if (c) ctx = { tokens: c.tokens, peak: Math.max(ctx?.peak ?? 0, c.tokens), model: c.model, compactions: ctx?.compactions ?? 0 }
-    if (compactionOf(r)) ctx = { tokens: ctx?.tokens ?? 0, peak: ctx?.peak ?? 0, model: ctx?.model ?? null, compactions: (ctx?.compactions ?? 0) + 1 }
-    if (r.isSidechain) continue
+/** Token usage, tool calls and plan files of a sub-agent transcript (sub-agents do much of the work). */
+async function scanSubagent(file: string, into: Set<string>, usage: UsageByDay, seen: Set<string>, tools: ToolTally) {
+  const log = (await subagentScanner.scan(file))?.state
+  if (!log) return
+  for (const r of log.usage) addUsage(r, usage, seen)
+  for (const r of log.tools) tools.add(r)
+  for (const p of log.plans) into.add(p)
+}
+
+/** Everything the index takes from a session's main file, built one record at a time so it can resume. */
+class MainScan {
+  aiTitle: string | null = null
+  firstPrompt: string | null = null
+  startedAt: number | null = null
+  lastAt: number | null = null
+  prompts = 0
+  replyIds = new Set<string>()
+  replies = 0
+  model: string | null = null
+  costUSD: number | null = null
+  gitBranch: string | null = null
+  cwd: string | null = null
+  searchParts: string[] = []
+  plans = new Set<string>()
+  usage: UsageByDay = {}
+  seenReplies = new Set<string>()
+  seenContext = new Set<string>()
+  tools = new ToolTally()
+  commands: CountsByDay = {}
+  byCommand = new CommandTally()
+  ctx: { tokens: number; peak: number; model: string | null; compactions: number } | null = null
+
+  line(text: string) {
+    let r: unknown
+    try {
+      r = JSON.parse(text)
+    } catch {
+      return // a half-written last line while Claude is writing, or a damaged line: skip it
+    }
+    if (r && typeof r === 'object') this.add(r as Rec)
+  }
+
+  add(r: Rec) {
+    addUsage(r, this.usage, this.seenReplies) // sidechain (sub-agent) replies use tokens too
+    this.tools.add(r)
+    this.byCommand.add(r)
+    const ctx = this.ctx
+    const c = replyContext(r, this.seenContext)
+    if (c) this.ctx = { tokens: c.tokens, peak: Math.max(ctx?.peak ?? 0, c.tokens), model: c.model, compactions: ctx?.compactions ?? 0 }
+    if (compactionOf(r)) this.ctx = { tokens: this.ctx?.tokens ?? 0, peak: this.ctx?.peak ?? 0, model: this.ctx?.model ?? null, compactions: (this.ctx?.compactions ?? 0) + 1 }
+    if (r.isSidechain) return
     const t = ts(r)
     if (t !== null) {
-      startedAt ??= t
-      lastAt = t
+      this.startedAt ??= t
+      this.lastAt = t
     }
-    if (typeof r.cwd === 'string') cwd ??= r.cwd
-    if (typeof r.gitBranch === 'string' && r.gitBranch) gitBranch = r.gitBranch
+    if (typeof r.cwd === 'string') this.cwd ??= r.cwd
+    if (typeof r.gitBranch === 'string' && r.gitBranch) this.gitBranch = r.gitBranch
     switch (r.type) {
       case 'ai-title':
-        if (typeof r.aiTitle === 'string') aiTitle = r.aiTitle
+        if (typeof r.aiTitle === 'string') this.aiTitle = r.aiTitle
         break
       case 'cost-state':
-        if (typeof r.totalCostUSD === 'number') costUSD = r.totalCostUSD
+        if (typeof r.totalCostUSD === 'number') this.costUSD = r.totalCostUSD
         break
       case 'attachment': {
         const planFile = (r.attachment as { planFilePath?: unknown } | undefined)?.planFilePath
-        if (typeof planFile === 'string') plans.add(planFile)
+        if (typeof planFile === 'string') this.plans.add(planFile)
         break
       }
       case 'assistant': {
@@ -385,26 +428,58 @@ async function summarize(file: string, projectDir: string, size: number, mtimeMs
         for (const b of blocks(msg?.content)) {
           if (b.type !== 'tool_use') continue
           const input = (b.input ?? {}) as { planFilePath?: unknown; file_path?: unknown }
-          if (typeof input.planFilePath === 'string') plans.add(input.planFilePath)
-          if (WRITE_TOOLS.has(b.name ?? '') && typeof input.file_path === 'string' && PLAN_FILE.test(input.file_path)) plans.add(input.file_path)
+          if (typeof input.planFilePath === 'string') this.plans.add(input.planFilePath)
+          if (WRITE_TOOLS.has(b.name ?? '') && typeof input.file_path === 'string' && PLAN_FILE.test(input.file_path)) this.plans.add(input.file_path)
         }
-        if (msg?.model && msg.model !== '<synthetic>') model = msg.model
-        if (msg?.id) replyIds.add(msg.id)
-        else replies++
+        if (msg?.model && msg.model !== '<synthetic>') this.model = msg.model
+        if (msg?.id) this.replyIds.add(msg.id)
+        else this.replies++
         break
       }
       case 'user': {
         const u = classifyUser(r)
         if (u.kind !== 'prompt') break
         const at = ts(r)
-        if (u.command && at !== null) bump(commands, localDay(at), u.text.split(/\s/)[0].replace(/^\//, ''))
-        prompts++
-        firstPrompt ??= u.text
-        if (searchParts.length < SEARCH_PROMPTS) searchParts.push(u.text.slice(0, SEARCH_PROMPT_CHARS))
+        if (u.command && at !== null) bump(this.commands, localDay(at), u.text.split(/\s/)[0].replace(/^\//, ''))
+        this.prompts++
+        this.firstPrompt ??= u.text
+        if (this.searchParts.length < SEARCH_PROMPTS) this.searchParts.push(u.text.slice(0, SEARCH_PROMPT_CHARS))
         break
       }
     }
   }
+
+  /** A deep copy: summarizing adds sub-agents into it, and the next scan resumes from the kept original. */
+  clone(): MainScan {
+    return cloneWith(this, [
+      [(c) => c.tools, ToolTally.prototype],
+      [(c) => c.byCommand, CommandTally.prototype],
+    ])
+  }
+}
+
+// Main-file parse state of recently changed sessions, so a session that is being written is parsed only where it grew.
+const mainScanner = new JsonlScanner<MainScan>({
+  create: () => new MainScan(),
+  clone: (s) => s.clone(),
+  line: (s, text) => s.line(text),
+  max: 32,
+  recentMs: 24 * 60 * 60 * 1000,
+})
+
+/** Drops kept parse state, so the next summaries parse whole files (tests compare both ways). */
+export function forgetIncrementalState() {
+  mainScanner.clear()
+  subagentScanner.clear()
+  forgetAgentScans()
+}
+
+async function summarize(file: string, projectDir: string, size: number, mtimeMs: number): Promise<CacheEntry> {
+  const id = path.basename(file, '.jsonl')
+  const scanned = await mainScanner.scan(file)
+  if (!scanned) throw Object.assign(new Error(`ENOENT: ${file}`), { code: 'ENOENT' })
+  const m = scanned.state.clone()
+  const { aiTitle, firstPrompt, ctx, plans, usage, tools } = m
 
   const title = aiTitle ?? (firstPrompt ? firstPrompt.replace(/\s+/g, ' ').slice(0, 120) : 'Untitled session')
   const summary: SessionSummary = {
@@ -412,21 +487,21 @@ async function summarize(file: string, projectDir: string, size: number, mtimeMs
     projectDir,
     title: redactText(title),
     titleSource: aiTitle ? 'ai' : firstPrompt ? 'prompt' : 'none',
-    startedAt,
-    lastAt: lastAt ?? mtimeMs,
-    prompts,
-    replies: replies + replyIds.size,
-    model,
-    costUSD,
-    gitBranch,
-    cwd,
+    startedAt: m.startedAt,
+    lastAt: m.lastAt ?? mtimeMs,
+    prompts: m.prompts,
+    replies: m.replies + m.replyIds.size,
+    model: m.model,
+    costUSD: m.costUSD,
+    gitBranch: m.gitBranch,
+    cwd: m.cwd,
     size,
     mtimeMs,
     tokens: emptyTokens(),
     context: ctx ? { ...ctx, window: contextWindow(ctx.model) } : null,
   }
   const sub = await subagentFiles(file)
-  for (const f of sub.files) await scanSubagent(f, plans, usage, seenReplies, tools)
+  for (const f of sub.files) await scanSubagent(f, plans, usage, m.seenReplies, tools)
   summary.tokens = sumUsage(usage)
   const agents = sub.files.length ? await indexSessionAgents(file, summary.title) : { agents: [], hints: [], runs: [] }
   summary.agentCount = agents.agents.length
@@ -435,16 +510,16 @@ async function summarize(file: string, projectDir: string, size: number, mtimeMs
     size,
     mtimeMs,
     summary,
-    search: redactText([title, ...searchParts].join('\n')).toLowerCase(),
+    search: redactText([title, ...m.searchParts].join('\n')).toLowerCase(),
     plans: [...plans],
     subagentsStamp: sub.stamp,
     usage,
     tools: tools.byDay,
     skills: tools.skills,
-    commands,
+    commands: m.commands,
     agents: agents.agents,
     agentHints: agents.hints,
-    commandGroups: byCommand.finish(agents.runs),
+    commandGroups: m.byCommand.finish(agents.runs),
   }
 }
 

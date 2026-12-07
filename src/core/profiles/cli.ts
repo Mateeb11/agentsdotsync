@@ -3,6 +3,7 @@
 // (interactive) or --yes (automation/tests). Output goes through `io` so tests can capture it.
 
 import { createInterface } from 'node:readline/promises'
+import type { GlanceSnapshot } from '../glance/types.js'
 import { adoptCandidates, planAdopt } from './adopt.js'
 import { applyChangeSet, undo } from './apply.js'
 import { detectSetup, existingCommandNames } from './detect.js'
@@ -39,6 +40,8 @@ export const ADS_HELP = `ads — start Claude Code with one of your profiles
 
 Usage: ads <profile> [claude args…]   Start claude as that profile (e.g. ads work --resume <id>)
        ads <profile> --check          Show what it would do and whether the login exists; starts nothing
+       ads status [--json]            Profiles, open sessions, usage today, sync and what needs attention
+       ads tray [stop]                Menu bar app (macOS): profiles, open sessions, sync, usage, Start
        ads                            List profiles
 
 Manage profiles with: adsync profile list | check | adopt | add | edit | remove | undo`
@@ -118,6 +121,56 @@ async function applyWithPreview(cs: ChangeSet, e: ProfilesEnv, io: CliIO, flags:
   return 0
 }
 
+// ---- ads status ------------------------------------------------------------------------------------------
+
+export function ago(iso: string | null, now: number): string {
+  if (!iso) return 'never'
+  const s = Math.max(0, Math.round((now - Date.parse(iso)) / 1000))
+  if (s < 60) return 'just now'
+  if (s < 3600) return `${Math.round(s / 60)} min ago`
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`
+  return `${Math.round(s / 86400)} d ago`
+}
+
+const tokens = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n))
+const usd = (n: number | null) => (n === null ? '' : ` · $${n.toFixed(2)}`)
+
+/** Short human summary of a glance snapshot. */
+export function formatStatus(s: GlanceSnapshot, now: number): string[] {
+  const out: string[] = [`AgentsDotSync · ${s.device}`, '', 'Profiles']
+  const w = Math.max(...s.profiles.map((p) => p.name.length), 4)
+  const c = Math.max(...s.profiles.map((p) => p.command.length), 6)
+  for (const p of s.profiles) {
+    const open = p.openSessions ? `${p.openSessions} open (${p.openProjects.join(', ') || '?'})` : 'no open sessions'
+    const acct = p.account.type === 'vertex' ? `vertex${p.account.project ? ` ${p.account.project}` : ''}` : p.account.type
+    out.push(`  ${p.name.padEnd(w)}  ${p.command.padEnd(c)}  ${acct.padEnd(10)}  ${open} · today ${tokens(p.today.total)} tokens${usd(p.today.costUSD)}${p.managed ? '' : ' · unmanaged'}`)
+  }
+  out.push(`  ${'total'.padEnd(w)}  today ${tokens(s.usage.today.total)} tokens${usd(s.usage.today.costUSD)} · 7 days ${tokens(s.usage.week.total)} tokens${usd(s.usage.week.costUSD)}`)
+  out.push('')
+  const sy = s.sync
+  if (!sy.configured) out.push('Sync: not set up')
+  else out.push(`Sync: ${sy.state} · last sync ${ago(sy.lastRunAt, now)}${sy.lastOutcome ? ` (${sy.lastOutcome})` : ''} · background sync ${sy.daemonRunning ? 'on' : 'off'}`)
+  if (s.attention.length) {
+    out.push('', 'Needs attention')
+    for (const a of s.attention) out.push(`  ${a.level === 'error' ? '✗' : '!'} ${a.profile ? `${a.profile}: ` : ''}${a.message}`)
+  }
+  return out
+}
+
+async function statusMain(args: string[], e: ProfilesEnv, io: CliIO): Promise<number> {
+  const unknown = args.filter((a) => a !== '--json')
+  if (unknown.length) {
+    io.err(`Unknown option: ${unknown[0]}. Usage: ads status [--json]`)
+    return 2
+  }
+  // Loaded only here: starting claude (`ads <profile>`) stays fast.
+  const { buildGlanceSnapshot } = await import('../glance/snapshot.js')
+  const s = await buildGlanceSnapshot({ env: e })
+  if (args.includes('--json')) io.out(JSON.stringify(s, null, 2))
+  else for (const l of formatStatus(s, e.now())) io.out(l)
+  return 0
+}
+
 // ---- ads / run -------------------------------------------------------------------------------------------
 
 export async function adsMain(argv: string[], opts: { env?: ProfilesEnv; io?: CliIO } = {}): Promise<number> {
@@ -133,6 +186,8 @@ export async function adsMain(argv: string[], opts: { env?: ProfilesEnv; io?: Cl
     }
     return 0
   }
+  if (name === 'status') return statusMain(rest, e, io)
+  if (name === 'tray') return (await import('../glance/tray.js')).trayMain(rest, io)
   const r = await readRegistry(e)
   if (!r.registry) {
     io.err(r.exists ? `The registry has problems: ${r.errors.join('; ')}` : `No profiles yet (${displayPath(e.registryPath, e.home)}). Set them up with: adsync profile adopt  or  adsync profile add`)

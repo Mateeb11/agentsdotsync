@@ -30,3 +30,47 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  # The macOS menu bar app (tray/src-tauri), built for both Mac CPUs on an arm64 runner and packed into its optional
+  # npm package (npm/tray-darwin-<arch>/bin): right arch, ad-hoc signed, size budget. Nothing is published here.
+  tray-macos:
+    name: tray / macOS (arm64 + x64)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            tray/src-tauri/target
+          key: tray-${{ runner.os }}-${{ hashFiles('tray/src-tauri/Cargo.lock') }}
+          restore-keys: tray-${{ runner.os }}-
+      - name: Test
+        working-directory: tray/src-tauri
+        run: cargo test --release --locked --target aarch64-apple-darwin
+      - name: Build
+        working-directory: tray/src-tauri
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+      - run: node scripts/pack-tray.mjs --arch arm64 --target aarch64-apple-darwin
+      - run: node scripts/pack-tray.mjs --arch x64 --target x86_64-apple-darwin
+      - name: Pack check (binary + package.json only)
+        run: |
+          for d in npm/tray-darwin-arm64 npm/tray-darwin-x64; do (cd "$d" && npm pack --dry-run); done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agentsdotsync-tray-darwin-arm64
+          path: npm/tray-darwin-arm64/bin/agentsdotsync-tray
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agentsdotsync-tray-darwin-x64
+          path: npm/tray-darwin-x64/bin/agentsdotsync-tray
+          if-no-files-found: error
