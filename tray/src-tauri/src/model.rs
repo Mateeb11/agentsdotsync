@@ -388,11 +388,8 @@ mod tests {
         let attention = submenu(&m, "Needs attention");
         assert_eq!(attention[0], item("⚠︎ 1 sync conflict needs a decision.", Action::Send(Op::OpenUi { page: Some("/sync".into()) })));
         assert_eq!(attention[1], item("Profile work has no login yet.", Action::Send(Op::OpenUi { page: Some("/profiles".into()) })));
-        // adopt-available without a page in the snapshot still opens /profiles
-        assert_eq!(
-            attention[2],
-            item("claude-alt can be managed by AgentsDotSync (adsync profile adopt).", Action::Send(Op::OpenUi { page: Some("/profiles".into()) }))
-        );
+        // an item without a page in the snapshot opens the page for its kind (not sync → /profiles)
+        assert_eq!(attention[2], item("The command file for work is missing.", Action::Send(Op::OpenUi { page: Some("/profiles".into()) })));
         assert_eq!(tray_title(Some(&s)), "!");
     }
 

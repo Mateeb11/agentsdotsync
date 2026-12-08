@@ -57,7 +57,7 @@ export interface GlanceSync {
 
 export interface GlanceAttention {
   level: 'warn' | 'error'
-  kind: string // 'sync-conflicts' | 'sync-error' | 'login-missing' | 'profile-health' | 'adopt-available' | …
+  kind: string // 'sync-conflicts' | 'sync-error' | 'login-missing' | 'profile-health' | 'command-missing' | …
   message: string // one plain sentence
   profile?: string
   page?: string // full-UI route to open, e.g. "/sync", "/profiles"

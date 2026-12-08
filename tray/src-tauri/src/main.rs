@@ -325,6 +325,7 @@ fn main() {
                 .show_menu_on_right_click(true)
                 .on_tray_icon_event(|tray, event| panel::on_tray_event(tray.app_handle(), event))
                 .build(app)?;
+            panel::open_at_start(&handle);
             std::thread::spawn(move || watch(handle));
             Ok(())
         })

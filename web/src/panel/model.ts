@@ -28,12 +28,6 @@ export function accountLabel(account: GlanceProfile['account']): string {
   }
 }
 
-/** First letter of the profile name, upper-cased ("?" for an empty name). */
-export function profileInitial(name: string): string {
-  const ch = [...name.trim()][0]
-  return ch ? ch.toLocaleUpperCase() : '?'
-}
-
 /** The shared `formatUSD`, but a tiny non-zero cost reads "<$0.01" instead of "$0.00". */
 function usd(v: number): string {
   return v > 0 && v < 0.01 ? '<$0.01' : formatUSD(v)
@@ -65,6 +59,7 @@ export interface ProfileShare {
   value: number
   share: number // 0..1
   label: string // "99%", "<1%"
+  amount: string // the profile's 7 days: "$116.58" or "8.5M tokens" (same measure as the shares)
 }
 
 /**
@@ -79,7 +74,7 @@ export function profileShares(s: Pick<GlanceSnapshot, 'profiles' | 'usage'>): { 
   const shares = s.profiles
     .map((p, index) => ({ name: p.name, index, value: values[index], share: values[index] / sum }))
     .filter((x) => x.value > 0)
-    .map((x) => ({ ...x, label: percent(x.share) }))
+    .map((x) => ({ ...x, label: percent(x.share), amount: byCost ? usd(x.value) : `${formatTokens(x.value)} tokens` }))
   return { by: byCost ? 'cost' : 'tokens', shares }
 }
 
@@ -101,42 +96,64 @@ function agoISO(iso: string | null | undefined, now: number): string {
 
 export type SyncTone = 'off' | 'ok' | 'busy' | 'warn' | 'error'
 
+/** The footer's status line ("Sync off", "Synced 5 min ago", "Sync paused", …). */
 export interface SyncLine {
   tone: SyncTone
   text: string
-  /** Inline link after the text (opens the full UI). */
-  link?: { label: string; page: string }
-  /** Inline action button after the text. */
-  action?: { label: string; req: PanelRequest }
-  /** Show the "Sync now" button. */
-  syncNow: boolean
+}
+
+export function syncConfigured(sync: GlanceSync): boolean {
+  return sync.configured && sync.state !== 'off'
 }
 
 export function syncLine(sync: GlanceSync, now: number): SyncLine {
-  if (!sync.configured || sync.state === 'off') return { tone: 'off', text: 'Sync off', link: { label: 'Set up', page: '/sync' }, syncNow: false }
+  if (!syncConfigured(sync)) return { tone: 'off', text: 'Sync off' }
   switch (sync.state) {
     case 'syncing':
-      return { tone: 'busy', text: 'Syncing…', syncNow: true }
+      return { tone: 'busy', text: 'Syncing…' }
     case 'paused':
-      return { tone: 'warn', text: 'Sync paused', action: { label: 'Resume', req: { op: 'resumeSync' } }, syncNow: true }
+      return { tone: 'warn', text: 'Sync paused' }
     case 'conflicts': {
       const n = Math.max(1, sync.conflicts)
-      return { tone: 'error', text: `${n} sync conflict${n === 1 ? '' : 's'}`, link: { label: 'Resolve', page: '/sync' }, syncNow: true }
+      return { tone: 'error', text: `${n} sync conflict${n === 1 ? '' : 's'}` }
     }
     case 'error':
-      return { tone: 'error', text: sync.errors[0] ? `Sync error: ${sync.errors[0]}` : 'Sync error', link: { label: 'Details', page: '/sync' }, syncNow: true }
+      return { tone: 'error', text: sync.errors[0] ? `Sync error: ${sync.errors[0]}` : 'Sync error' }
     default: {
       const ago = agoISO(sync.lastAppliedAt ?? sync.lastRunAt, now)
-      return { tone: 'ok', text: ago ? `Synced ${ago}` : 'Synced', syncNow: true }
+      return { tone: 'ok', text: ago ? `Synced ${ago}` : 'Synced' }
     }
   }
 }
 
-/** Button label and request for a "Needs attention" row. */
+export interface SyncMenuItem {
+  key: string
+  label: string
+  req: PanelRequest
+  /** Hide the panel when the request succeeds (it opened the app). */
+  hideOnOk: boolean
+  disabled?: boolean
+}
+
+/** The footer's sync menu rows: "Set Up Cloud Sync…" when sync isn't configured, else "Sync Now" and Pause/Resume. */
+export function syncMenu(sync: GlanceSync): SyncMenuItem[] {
+  if (!syncConfigured(sync)) return [{ key: 'sync-setup', label: 'Set Up Cloud Sync…', req: { op: 'openUi', page: '/sync' }, hideOnOk: true }]
+  const paused = sync.state === 'paused'
+  return [
+    { key: 'sync', label: 'Sync Now', req: { op: 'syncNow' }, hideOnOk: false, disabled: sync.state === 'syncing' },
+    paused
+      ? { key: 'sync-toggle', label: 'Resume Sync', req: { op: 'resumeSync' }, hideOnOk: false }
+      : { key: 'sync-toggle', label: 'Pause Sync', req: { op: 'pauseSync' }, hideOnOk: false },
+  ]
+}
+
+/** Trailing label and request of an attention row. */
 export function attentionAction(a: GlanceAttention): { label: string; req: PanelRequest } {
-  const label = a.kind === 'adopt-available' ? 'Adopt' : a.kind === 'sync-conflicts' ? 'Resolve' : a.kind === 'login-missing' ? 'Log in' : 'Open'
-  const page = a.page ?? (a.kind === 'adopt-available' || a.profile ? '/profiles' : undefined)
-  return { label, req: page ? { op: 'openUi', page } : { op: 'openUi' } }
+  const label = a.kind === 'sync-conflicts' ? 'Resolve…' : a.kind === 'login-missing' ? 'Log In…' : 'Open…'
+  // Same fallback as the tray menu (tray/src-tauri/src/model.rs attention_page): sync problems → /sync, the rest are
+  // profile problems → /profiles.
+  const page = a.page ?? (a.kind.startsWith('sync') ? '/sync' : '/profiles')
+  return { label, req: { op: 'openUi', page } }
 }
 
 /** Error text from a rejected invoke or a `{ok:false}` response, one line, capped. */

@@ -15,7 +15,7 @@ panel never touches files or sockets itself. Design: https://claude.ai/artifact/
 | `glance_snapshot` | – | the current `GlanceSnapshot` JSON object (as in `src/core/glance/types.ts`) or `null` when the service isn't running (the app's latest copy from its glance.json watcher; the file is read only before the first watch) |
 | `glance_request` | `{ req: object }` — a `ControlRequest` without `id` (e.g. `{op:"startClaude",profile:"work",cwd:"/x",terminal:"cmux"}`) | `{ ok: true, result?: any }` or `{ ok: false, error: string }` (never throws for service errors) |
 | `panel_hide` | – | – (hides the panel, e.g. after starting Claude) |
-| `panel_resize` | `{ height: number }` — content height in logical px | – (clamped to 120..640; the window becomes 360×height, keeping the edge next to the icon in place: top under the macOS menu bar, bottom above a Windows bottom taskbar) |
+| `panel_resize` | `{ height: number }` — content height in logical px | – (clamped to 120..640; the window becomes 320×height, keeping the edge next to the icon in place: top under the macOS menu bar, bottom above a Windows bottom taskbar) |
 
 Allowed `op`s through `glance_request`: `startClaude`, `chooseFolderAndStart`, `syncNow`, `pauseSync`, `resumeSync`,
 `openUi`, `setTerminal`, `refresh` — the variants of `control::Op` in `tray/src-tauri/src/control.rs`. The Rust side
@@ -37,7 +37,7 @@ off.
 
 ## Panel window
 
-- Label `panel`, size 360×(content, max 640) logical px, no decorations, transparent background, always on top,
+- Label `panel`, size 320×(content, max 640) logical px, no decorations, transparent background, always on top,
   skip taskbar, not resizable, hidden at start.
 - Left click on the icon toggles it, placed under the icon (macOS), above it (Windows taskbar at the bottom), clamped
   to the screen. Losing focus hides it. Right click shows the existing native menu (and the native menu stays the
@@ -45,6 +45,13 @@ off.
 - The window is created on first show and kept hidden (never destroyed) afterwards: a hidden window costs about
   nothing extra (measured) and re-opening is instant.
 - The panel follows the system light/dark appearance (`prefers-color-scheme`).
+- macOS: the window carries the native menu material (`Effect::Menu`, state always active, corner radius 12 like the
+  card), so the panel blurs what is behind it like the right-click menu does; the web card is then see-through
+  (`:root.vibrancy`, set by `main.tsx` inside the app on macOS). Windows and the browser preview draw the card's own
+  CSS background.
+- Support/testing aid: `ADS_PANEL_OPEN_AT_START=1` shows the panel once at startup, at the top right of the main
+  screen, without a click (e.g. to screenshot it). For a second copy next to a running app, give it its own cache dir
+  (`ADS_CACHE_DIR=<dir with a copy of glance.json>`, which also holds the single-instance lock) and a `--socket`.
 
 ## Browser preview
 

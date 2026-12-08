@@ -152,17 +152,17 @@ describe('buildGlanceSnapshot', () => {
     // primary has no login → attention; work is Vertex → no login needed
     expect(s.profiles[0].loginFound).toBe(false)
     expect(s.profiles[0].health).toBe('warn')
-    expect(s.attention.map((x) => x.kind)).toEqual(expect.arrayContaining(['login-missing', 'adopt-available']))
-    expect(s.attention.find((x) => x.kind === 'adopt-available')!.message).toContain('claude-work')
-    expect(s.attention.find((x) => x.kind === 'adopt-available')!.message).not.toContain('claude-old')
+    expect(s.attention.map((x) => x.kind)).toContain('login-missing')
+    // adopting is offered on the Profiles page only, never as something that needs attention
+    expect(s.attention.map((x) => x.kind)).not.toContain('adopt-available')
   })
 
-  it('managed: adopt-available for a launcher not in the registry; login missing; command file missing', async () => {
+  it('managed: a launcher not in the registry is not flagged; login missing; command file missing', async () => {
     const { home, m } = twoProfiles()
     write(path.join(home, '.zshrc'), `alias claude-side="CLAUDE_CONFIG_DIR=$HOME/.claude-side claude"\n`)
     const s = await buildGlanceSnapshot({ env: m.e, settings: settings() })
     const kinds = s.attention.map((x) => `${x.kind}:${x.profile ?? ''}`)
-    if (process.platform !== 'win32') expect(kinds).toContain('adopt-available:') // launchers are read from ~/.zshrc (not on Windows)
+    expect(kinds.some((k) => k.startsWith('adopt-available'))).toBe(false)
     expect(kinds).toContain('login-missing:personal')
     expect(kinds).toContain('command-missing:work') // no shim written in the fake home
   })

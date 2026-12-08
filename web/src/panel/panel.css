@@ -1,187 +1,135 @@
-/* Menu bar panel styles. Tailwind scans only this folder (small CSS); light/dark follows the system
-   (prefers-color-scheme), independent of the web app's theme toggle. Colours from the approved panel design. */
-@import "tailwindcss" source(none);
-@source "./";
+/* Menu bar panel styles: the native system look (macOS menu material / Windows 11 flyout), from the approved
+   designs (Main / MacDark / Windows .dc.html). Plain CSS, no Tailwind, system fonts only. Light/dark follows the
+   system (prefers-color-scheme), independent of the web app's theme toggle; Windows via :root[data-os="windows"]. */
 
-/* The app's font (Geist), latin subsets only to keep the embedded bundle small. */
-@font-face {
-  font-family: 'Geist Variable';
-  font-style: normal;
-  font-display: swap;
-  font-weight: 100 900;
-  src: url('@fontsource-variable/geist/files/geist-latin-ext-wght-normal.woff2') format('woff2-variations');
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-@font-face {
-  font-family: 'Geist Variable';
-  font-style: normal;
-  font-display: swap;
-  font-weight: 100 900;
-  src: url('@fontsource-variable/geist/files/geist-latin-wght-normal.woff2') format('woff2-variations');
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-
-@theme inline {
-  --color-p-card: var(--p-card);
-  --color-p-line: var(--p-line);
-  --color-p-fg: var(--p-fg);
-  --color-p-muted: var(--p-muted);
-  --color-p-surface: var(--p-surface);
-  --color-p-surface-line: var(--p-surface-line);
-  --color-p-btn: var(--p-btn);
-  --color-p-btn-line: var(--p-btn-line);
-  --color-p-hover: var(--p-hover);
-  --color-p-btn-hover: var(--p-btn-hover);
-  --color-p-btn-line-hover: var(--p-btn-line-hover);
-  --color-p-chip: var(--p-chip);
-  --color-p-dash: var(--p-dash);
-  --color-p-seg: var(--p-seg);
-  --color-p-seg-on: var(--p-seg-on);
-  --color-p-accent: var(--p-accent);
-  --color-p-accent-hover: var(--p-accent-hover);
-  --color-p-link: var(--p-link);
-  --color-p-ok-bg: var(--p-ok-bg);
-  --color-p-ok-fg: var(--p-ok-fg);
-  --color-p-ok-dot: var(--p-ok-dot);
-  --color-p-idle-bg: var(--p-idle-bg);
-  --color-p-off-dot: var(--p-off-dot);
-  --color-p-warn-bg: var(--p-warn-bg);
-  --color-p-warn-line: var(--p-warn-line);
-  --color-p-warn-icon: var(--p-warn-icon);
-  --color-p-warn-fg: var(--p-warn-fg);
-  --color-p-warn-act: var(--p-warn-act);
-  --color-p-warn-dot: var(--p-warn-dot);
-  --color-p-err-bg: var(--p-err-bg);
-  --color-p-err-line: var(--p-err-line);
-  --color-p-err-icon: var(--p-err-icon);
-  --color-p-err-fg: var(--p-err-fg);
-  --color-p-err-act: var(--p-err-act);
-  --color-p-err: var(--p-err);
-}
-
+/* macOS, light */
 :root {
   color-scheme: light dark;
-  --p-font: 'Geist Variable', system-ui, sans-serif;
-  --p-r-card: 14px;
-  --p-r-box: 10px;
-  --p-r-btn: 8px;
-  --p-r-chip: 7px;
+  --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', system-ui, sans-serif;
+  --r-panel: 12px;
+  --r-push: 6px;
+  --push-h: 22px;
+  --push-px: 9px;
 
-  --p-backdrop: #e9e7f0;
-  --p-card: rgba(250, 249, 252, 0.98);
-  --p-line: rgba(0, 0, 0, 0.1);
-  --p-fg: #1c1a24;
-  --p-muted: #5f5a6e;
-  --p-surface: #ffffff;
-  --p-surface-line: rgba(0, 0, 0, 0.07);
-  --p-btn: #ffffff;
-  --p-btn-line: rgba(0, 0, 0, 0.12);
-  --p-hover: rgba(0, 0, 0, 0.05);
-  --p-btn-hover: #f0edf7;
-  --p-btn-line-hover: rgba(0, 0, 0, 0.22);
-  --p-chip: #faf9fc;
-  --p-dash: rgba(0, 0, 0, 0.25);
-  --p-seg: rgba(0, 0, 0, 0.06);
-  --p-seg-on: #ffffff;
-  --p-seg-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
-  --p-accent: #6d28d9;
-  --p-accent-hover: #5b21b6;
-  --p-link: #5b21b6;
-  --p-ok-bg: #dcfce7;
-  --p-ok-fg: #166534;
-  --p-ok-dot: #16a34a;
-  --p-idle-bg: rgba(0, 0, 0, 0.05);
-  --p-off-dot: #a8a3b5;
-  --p-warn-bg: #fff7ed;
-  --p-warn-line: #fed7aa;
-  --p-warn-icon: #c2410c;
-  --p-warn-fg: #7c2d12;
-  --p-warn-act: #9a3412;
-  --p-warn-dot: #d97706;
-  --p-err-bg: #fef2f2;
-  --p-err-line: #fecaca;
-  --p-err-icon: #dc2626;
-  --p-err-fg: #7f1d1d;
-  --p-err-act: #b91c1c;
-  --p-err: #dc2626;
+  --desk: #c9ced6;
+  --bg: rgba(236, 236, 238, 0.86);
+  --edge: rgba(0, 0, 0, 0.16);
+  --hi: rgba(255, 255, 255, 0.55);
+  --fg: rgba(0, 0, 0, 0.86);
+  --fg2: rgba(0, 0, 0, 0.52);
+  --fg3: rgba(0, 0, 0, 0.3);
+  --sep: rgba(0, 0, 0, 0.1);
+  --tile: rgba(255, 255, 255, 0.55);
+  --btn: #ffffff;
+  --btn-edge: rgba(0, 0, 0, 0.14);
+  --sel: #007aff;
+  --green: #28cd41;
+  --yellow: #e8a200;
+  --red: #ff3b30;
+  --track: rgba(0, 0, 0, 0.1);
+  --seg2: rgba(0, 0, 0, 0.28);
+  --seg3: rgba(0, 0, 0, 0.16);
+  --menu-bg: rgba(242, 242, 244, 0.97);
 
-  /* Profile colours (tile background, tile letter, share bar), by position. */
-  --p-t0-bg: #ede9fe; --p-t0-fg: #5b21b6; --p-t0-bar: #6d28d9;
-  --p-t1-bg: #dbeafe; --p-t1-fg: #1e40af; --p-t1-bar: #3b82f6;
-  --p-t2-bg: #ccfbf1; --p-t2-fg: #115e59; --p-t2-bar: #14b8a6;
-  --p-t3-bg: #fef3c7; --p-t3-fg: #92400e; --p-t3-bar: #f59e0b;
+  /* Menu row highlight: macOS selects with the accent and white text. */
+  --row-hover-bg: var(--sel);
+  --row-hover-fg: #fff;
+  --row-hover-fg2: rgba(255, 255, 255, 0.82);
+  --row-hover-icon: #fff;
 }
 
+/* macOS, dark */
 @media (prefers-color-scheme: dark) {
   :root {
-    --p-backdrop: #141218;
-    --p-card: rgba(36, 33, 44, 0.98);
-    --p-line: rgba(255, 255, 255, 0.12);
-    --p-fg: #f1eff6;
-    --p-muted: #b3adc2;
-    --p-surface: rgba(255, 255, 255, 0.05);
-    --p-surface-line: rgba(255, 255, 255, 0.09);
-    --p-btn: rgba(255, 255, 255, 0.08);
-    --p-btn-line: rgba(255, 255, 255, 0.16);
-    --p-hover: rgba(255, 255, 255, 0.08);
-    --p-btn-hover: rgba(255, 255, 255, 0.16);
-    --p-btn-line-hover: rgba(255, 255, 255, 0.28);
-    --p-chip: rgba(255, 255, 255, 0.06);
-    --p-dash: rgba(255, 255, 255, 0.3);
-    --p-seg: rgba(255, 255, 255, 0.08);
-    --p-seg-on: rgba(255, 255, 255, 0.16);
-    --p-seg-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
-    --p-accent: #8b5cf6;
-    --p-accent-hover: #7c3aed;
-    --p-link: #c4b5fd;
-    --p-ok-bg: rgba(22, 163, 74, 0.22);
-    --p-ok-fg: #bbf7d0;
-    --p-ok-dot: #4ade80;
-    --p-idle-bg: rgba(255, 255, 255, 0.07);
-    --p-off-dot: #7d7790;
-    --p-warn-bg: rgba(234, 88, 12, 0.14);
-    --p-warn-line: rgba(251, 146, 60, 0.35);
-    --p-warn-icon: #fdba74;
-    --p-warn-fg: #fed7aa;
-    --p-warn-act: #fdba74;
-    --p-warn-dot: #fbbf24;
-    --p-err-bg: rgba(220, 38, 38, 0.16);
-    --p-err-line: rgba(248, 113, 113, 0.35);
-    --p-err-icon: #fca5a5;
-    --p-err-fg: #fecaca;
-    --p-err-act: #fca5a5;
-    --p-err: #f87171;
-
-    --p-t0-bg: rgba(139, 92, 246, 0.25); --p-t0-fg: #ddd6fe; --p-t0-bar: #8b5cf6;
-    --p-t1-bg: rgba(59, 130, 246, 0.25); --p-t1-fg: #bfdbfe; --p-t1-bar: #60a5fa;
-    --p-t2-bg: rgba(20, 184, 166, 0.25); --p-t2-fg: #99f6e4; --p-t2-bar: #2dd4bf;
-    --p-t3-bg: rgba(245, 158, 11, 0.25); --p-t3-fg: #fde68a; --p-t3-bar: #fbbf24;
+    --desk: #2a2d33;
+    --bg: rgba(40, 40, 42, 0.84);
+    --edge: rgba(255, 255, 255, 0.14);
+    --hi: rgba(255, 255, 255, 0.1);
+    --fg: rgba(255, 255, 255, 0.88);
+    --fg2: rgba(255, 255, 255, 0.55);
+    --fg3: rgba(255, 255, 255, 0.3);
+    --sep: rgba(255, 255, 255, 0.12);
+    --tile: rgba(255, 255, 255, 0.07);
+    --btn: rgba(255, 255, 255, 0.16);
+    --btn-edge: rgba(255, 255, 255, 0.1);
+    --sel: #0a84ff;
+    --green: #30d158;
+    --yellow: #ffd60a;
+    --red: #ff453a;
+    --track: rgba(255, 255, 255, 0.12);
+    --seg2: rgba(255, 255, 255, 0.4);
+    --seg3: rgba(255, 255, 255, 0.22);
+    --menu-bg: rgba(48, 48, 50, 0.97);
   }
 }
 
-/* Windows 11 flyout: smaller radii, Segoe, Windows accent. */
+/* Windows 11 flyout, light: smaller radii, Segoe, Windows accent, grey hover instead of an accent highlight. */
 :root[data-os='windows'] {
-  --p-r-card: 8px;
-  --p-r-box: 6px;
-  --p-r-btn: 4px;
-  --p-r-chip: 4px;
-  --p-backdrop: #dfe6ee;
-  --p-card: rgba(243, 243, 243, 0.98);
-  --p-accent: #005fb8;
-  --p-accent-hover: #004a91;
-  --p-link: #005fb8;
-  --p-font: 'Segoe UI Variable', 'Segoe UI', 'Geist Variable', system-ui, sans-serif;
+  --font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --r-panel: 8px;
+  --r-push: 4px;
+  --push-h: 24px;
+  --push-px: 10px;
+
+  --desk: #c7d3df;
+  --bg: rgba(243, 243, 243, 0.94);
+  --edge: rgba(0, 0, 0, 0.1);
+  --hi: rgba(255, 255, 255, 0.6);
+  --fg: rgba(0, 0, 0, 0.9);
+  --fg2: rgba(0, 0, 0, 0.6);
+  --fg3: rgba(0, 0, 0, 0.36);
+  --sep: rgba(0, 0, 0, 0.08);
+  --tile: rgba(255, 255, 255, 0.7);
+  --btn: #fbfbfb;
+  --btn-edge: rgba(0, 0, 0, 0.12);
+  --sel: #005fb8;
+  --green: #0f7b0f;
+  --yellow: #c48c00;
+  --red: #c42b1c;
+  --track: rgba(0, 0, 0, 0.1);
+  --seg2: rgba(0, 0, 0, 0.3);
+  --seg3: rgba(0, 0, 0, 0.17);
+  --menu-bg: rgba(249, 249, 249, 0.98);
+
+  --row-hover-bg: rgba(0, 0, 0, 0.05);
+  --row-hover-fg: var(--fg);
+  --row-hover-fg2: var(--fg2);
+  --row-hover-icon: var(--fg2);
 }
+
+/* Windows 11, dark (not in the designs: Windows 11 dark flyout colours). */
 @media (prefers-color-scheme: dark) {
   :root[data-os='windows'] {
-    --p-backdrop: #1c1c1c;
-    --p-card: rgba(44, 44, 44, 0.98);
-    --p-accent: #3b8eea;
-    --p-accent-hover: #2b7bd6;
-    --p-link: #60cdff;
+    --desk: #1f2937;
+    --bg: rgba(44, 44, 44, 0.94);
+    --edge: rgba(255, 255, 255, 0.1);
+    --hi: rgba(255, 255, 255, 0.08);
+    --fg: rgba(255, 255, 255, 0.9);
+    --fg2: rgba(255, 255, 255, 0.6);
+    --fg3: rgba(255, 255, 255, 0.34);
+    --sep: rgba(255, 255, 255, 0.08);
+    --tile: rgba(255, 255, 255, 0.05);
+    --btn: rgba(255, 255, 255, 0.06);
+    --btn-edge: rgba(255, 255, 255, 0.09);
+    --sel: #60cdff;
+    --green: #6ccb5f;
+    --yellow: #fce100;
+    --red: #ff99a4;
+    --track: rgba(255, 255, 255, 0.1);
+    --seg2: rgba(255, 255, 255, 0.4);
+    --seg3: rgba(255, 255, 255, 0.22);
+    --menu-bg: rgba(44, 44, 44, 0.98);
+    --row-hover-bg: rgba(255, 255, 255, 0.06);
   }
 }
 
+/* ---- base ---- */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
 html,
 body {
   margin: 0;
@@ -189,45 +137,442 @@ body {
   overflow: hidden;
 }
 body {
-  font-family: var(--p-font);
-  color: var(--p-fg);
+  font-family: var(--font);
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--fg);
   -webkit-font-smoothing: antialiased;
   user-select: none;
   -webkit-user-select: none;
+  /* Native menus keep the arrow cursor everywhere; the hover highlight is the affordance. */
   cursor: default;
 }
-
-/* Everything clickable shows the hand cursor (Tailwind v4 leaves buttons on the arrow). */
-button:not(:disabled),
-a[href] {
-  cursor: pointer;
+button {
+  font: inherit;
+  color: inherit;
+  margin: 0;
+  cursor: default;
+}
+h1,
+h2,
+p {
+  margin: 0;
+  font: inherit;
+}
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-/* Browser preview only: show the panel on a desktop-like backdrop. */
-:root.preview,
-:root.preview body {
-  background: var(--p-backdrop);
+/* ---- the panel ---- */
+
+.panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 320px;
+  max-height: 640px;
+  padding: 6px;
+  overflow: hidden;
+  background: var(--bg);
+  border: 0.5px solid var(--edge);
+  border-radius: var(--r-panel);
+  /* The outer shadow is added in the browser preview only: in the app the window is exactly the panel's size, so
+     it would be clipped (and darken the corners). */
+  box-shadow: inset 0 0.5px 0 var(--hi);
+  color: var(--fg);
 }
-:root.preview body {
-  padding: 10px;
-}
-:root.preview #panel-root > div {
-  max-height: min(640px, calc(100vh - 20px));
-  box-shadow: 0 18px 50px rgba(30, 20, 60, 0.22);
+.scroll {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
-@utility focus-ring {
-  outline: none;
-  &:focus-visible {
-    outline: 2px solid var(--p-accent);
-    outline-offset: 2px;
+.sep {
+  height: 0.5px;
+  background: var(--sep);
+  margin: 4px 8px;
+  flex-shrink: 0;
+}
+.sep.tight {
+  margin: 3px 8px;
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  flex-shrink: 0;
+  background: var(--fg3);
+}
+.dot.green {
+  background: var(--green);
+}
+.dot.accent {
+  background: var(--sel);
+}
+.dot.yellow {
+  background: var(--yellow);
+}
+.dot.red {
+  background: var(--red);
+}
+.dot.pulse {
+  animation: pulse 1.2s ease-in-out infinite;
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
   }
 }
 
-@utility seg-shadow {
-  box-shadow: var(--p-seg-shadow);
+.err {
+  padding: 1px 8px 3px;
+  font-size: 11px;
+  color: var(--red);
 }
 
-@utility thin-scroll {
-  scrollbar-width: thin;
+/* Header */
+.head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 8px;
+  flex-shrink: 0;
+}
+.head .titles {
+  flex: 1;
+  min-width: 0;
+}
+.head h1 {
+  font-size: 13px;
+  font-weight: 600;
+}
+.head .device {
+  font-size: 11px;
+  color: var(--fg2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Native push button */
+.push {
+  height: var(--push-h);
+  padding: 0 var(--push-px);
+  border-radius: var(--r-push);
+  border: 0.5px solid var(--btn-edge);
+  background: var(--btn);
+  color: var(--fg);
+  font-size: 12px;
+  box-shadow: 0 0.5px 1.5px rgba(0, 0, 0, 0.12);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  outline: none;
+}
+.push.small {
+  height: 20px;
+  font-size: 11px;
+}
+.push:active:not(:disabled),
+.push[aria-expanded='true'] {
+  filter: brightness(0.94);
+}
+.push:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--sel) 50%, transparent);
+  outline-offset: 0;
+}
+.push svg {
+  flex-shrink: 0;
+}
+.chev {
+  transition: transform 120ms ease;
+}
+.chev.up {
+  transform: rotate(180deg);
+}
+
+/* Menu row */
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  width: 100%;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg);
+  font-size: 13px;
+  text-align: left;
+  outline: none;
+}
+.row > .label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row svg {
+  flex-shrink: 0;
+  stroke: var(--fg2);
+}
+.row svg.keep {
+  stroke: currentColor;
+}
+.row svg.alert-warn {
+  stroke: var(--yellow);
+}
+.row svg.alert-error {
+  stroke: var(--red);
+}
+.row .trail {
+  font-size: 12px;
+  color: var(--fg2);
+  flex-shrink: 0;
+}
+.row:not(:disabled):hover,
+.row:not(:disabled):focus-visible {
+  background: var(--row-hover-bg);
+  color: var(--row-hover-fg);
+}
+.row:not(:disabled):hover .trail,
+.row:not(:disabled):focus-visible .trail {
+  color: var(--row-hover-fg2);
+}
+.row:not(:disabled):hover svg:not(.keep),
+.row:not(:disabled):focus-visible svg:not(.keep) {
+  stroke: var(--row-hover-icon);
+}
+
+.row:disabled,
+.push:disabled {
+  opacity: 0.5;
+}
+
+/* Usage tile (Control Center style) */
+.tile {
+  margin: 0 2px 6px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  background: var(--tile);
+}
+.tile .top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--fg2);
+}
+.tile .big {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 1px;
+}
+.tile .big b {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.3px;
+  font-variant-numeric: tabular-nums;
+}
+.tile .big span {
+  font-size: 12px;
+  color: var(--fg2);
+}
+.bar {
+  display: flex;
+  height: 4px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--track);
+  margin-top: 8px;
+}
+.bar > div {
+  min-width: 2px;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 5px;
+  font-size: 11px;
+  color: var(--fg2);
+}
+.legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Section header */
+.section-h {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px 2px;
+}
+.section-h h2 {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg2);
+}
+
+/* Pop-up menu (terminal chooser) */
+.menu {
+  position: absolute;
+  z-index: 10;
+  right: 6px;
+  top: calc(100% + 2px);
+  min-width: 150px;
+  padding: 5px;
+  background: var(--menu-bg);
+  border: 0.5px solid var(--edge);
+  border-radius: calc(var(--r-panel) - 2px);
+  box-shadow: inset 0 0.5px 0 var(--hi), 0 8px 24px rgba(0, 0, 0, 0.22), 0 0 0 0.5px rgba(0, 0, 0, 0.05);
+}
+.menu .row {
+  min-height: 22px;
+  padding: 0 8px 0 4px;
+  gap: 4px;
+}
+.menu .check {
+  width: 14px;
+  display: inline-flex;
+  justify-content: center;
+}
+
+/* Profiles */
+.profile {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 8px;
+}
+.profile .who {
+  flex: 1;
+  min-width: 0;
+}
+.profile .name {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.profile .meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--fg2);
+  white-space: nowrap;
+  min-width: 0;
+}
+.profile .meta span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.folders {
+  padding: 0 0 4px 26px;
+}
+.empty {
+  padding: 4px 8px 6px;
+  font-size: 12px;
+  color: var(--fg2);
+}
+
+/* Attention row: the message may wrap. */
+.row.alert {
+  min-height: 34px;
+  padding-top: 5px;
+  padding-bottom: 5px;
+  align-items: center;
+}
+.row.alert > .label {
+  white-space: normal;
+}
+
+/* Footer */
+.foot {
+  flex-shrink: 0;
+}
+.status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px 4px;
+  font-size: 11px;
+  color: var(--fg2);
+  min-width: 0;
+}
+.status > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.status.error > span:last-child {
+  color: var(--red);
+}
+
+/* Service not running */
+.down {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 14px 12px 16px;
+  text-align: center;
+}
+.down p {
+  font-size: 12px;
+  color: var(--fg2);
+}
+.down p.title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.down code {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--track);
+  color: var(--fg);
+  user-select: text;
+  -webkit-user-select: text;
+}
+.loading {
+  padding: 4px 8px 10px;
+  font-size: 12px;
+  color: var(--fg2);
+}
+
+/* In the app on macOS the window carries the native menu material (NSVisualEffectView, panel.rs), rounded to
+   --r-panel: the card is see-through so the material shows, keeping its edge and top highlight. Elsewhere (Windows,
+   browser preview) --bg is the fallback. */
+:root.vibrancy .panel {
+  background: transparent;
+}
+
+/* Browser preview only: show the panel on a desktop-like backdrop, with the shadow the app window can't show. */
+:root.preview,
+:root.preview body {
+  background: var(--desk);
+}
+:root.preview body {
+  padding: 12px 30px;
+}
+:root.preview .panel {
+  max-height: min(640px, calc(100vh - 24px));
+  box-shadow: inset 0 0.5px 0 var(--hi), 0 12px 32px rgba(0, 0, 0, 0.22), 0 0 0 0.5px rgba(0, 0, 0, 0.05);
 }
