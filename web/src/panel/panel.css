@@ -63,6 +63,22 @@
   }
 }
 
+/* macOS (Apple WebKit): use the real system colours, so text, separators and the menu highlight match native menus
+   exactly and follow the user's accent colour and light/dark mode. Elsewhere (Windows, the Chrome preview) these
+   keywords aren't supported and the fixed values above stay. */
+@supports (color: -apple-system-selected-content-background) {
+  :root:not([data-os='windows']) {
+    color-scheme: light dark;
+    --fg: -apple-system-label;
+    --fg2: -apple-system-secondary-label;
+    --fg3: -apple-system-tertiary-label;
+    --sep: -apple-system-separator;
+    --sel: -apple-system-control-accent;
+    --row-hover-bg: -apple-system-selected-content-background;
+    --row-hover-fg: -apple-system-alternate-selected-text;
+  }
+}
+
 /* Windows 11 flyout, light: smaller radii, Segoe, Windows accent, grey hover instead of an accent highlight. */
 :root[data-os='windows'] {
   --font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
