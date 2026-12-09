@@ -10,3 +10,4 @@ tray/src-tauri/target/
 npm/*/bin/
 # the built menu bar panel (npm --prefix web run build:panel); tray/src-tauri/build.rs writes a placeholder if missing
 tray/dist/
+/target/

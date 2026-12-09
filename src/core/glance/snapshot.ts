@@ -297,12 +297,6 @@ export async function buildGlanceSnapshot(opts: GlanceOptions = {}): Promise<Gla
   })
   for (const h of general) if (h.level === 'error') attention.push({ level: 'error', kind: 'profile-health', message: h.message, page: '/profiles' })
 
-  // Launchers that AgentsDotSync could manage (unmanaged ones without a registry are all of them).
-  const adoptable = reg ? adoptCandidates({ rcDefinitions: rcDefs }, reg, e) : sources.filter((s) => !s.managed && !s.primary)
-  if (adoptable.length) {
-    const names = adoptable.map((c) => ('definition' in c ? c.definition.name : c.command))
-    attention.push({ level: 'warn', kind: 'adopt-available', message: `${names.join(', ')} can be managed by AgentsDotSync (adsync profile adopt).`, page: '/profiles' })
-  }
   attention.unshift(...syncAttention(sync, { locked, paused }))
   attention.sort((a, b) => Number(b.level === 'error') - Number(a.level === 'error'))
 
