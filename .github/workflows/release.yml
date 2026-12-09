@@ -45,15 +45,15 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.release-please.outputs.tag }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       # Same build as CI; no cache on purpose, so release binaries come from a clean tree.
       - uses: ./.github/actions/build-menubar
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: menubar-darwin
           path: |
@@ -78,10 +78,10 @@ jobs:
       VERSION: ${{ needs.release-please.outputs.version }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.release-please.outputs.tag }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
@@ -89,7 +89,7 @@ jobs:
       - run: npm install -g npm@11.21.3
       - run: npm ci && npm --prefix web ci
       - run: npm run typecheck && npm test && npm run build
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: menubar-darwin
           path: npm
@@ -135,7 +135,7 @@ jobs:
       - if: ${{ env.TAP_TOKEN == '' }}
         run: echo "::notice::HOMEBREW_TAP_TOKEN is not set; skipping the Homebrew tap update."
       - if: ${{ env.TAP_TOKEN != '' }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ needs.release-please.outputs.tag }}
       - if: ${{ env.TAP_TOKEN != '' }}
