@@ -12,6 +12,20 @@ It starts a small server on `127.0.0.1` and opens the UI in your browser. Viewin
 off until you set it up, and it only writes into your agent folders when you sync, with a backup of every file it
 changes.
 
+## Install
+
+Needs [Node.js](https://nodejs.org) 20 or later, on macOS, Linux or Windows.
+
+```bash
+npm install -g agentsdotsync                 # adds the adsync and ads commands
+brew install mateeb11/tap/agentsdotsync      # or with Homebrew (macOS, Linux)
+```
+
+On macOS the menu bar app comes with it (`adsync tray install` shows it at login). Every release is built and
+published by GitHub Actions from this repository, with npm provenance and build attestations; binaries and checksums
+are on the [releases page](https://github.com/Mateeb11/agentsdotsync/releases). Check an installed copy with
+`npm audit signatures`.
+
 ## What you can see
 
 | Page | What it shows |
@@ -78,6 +92,8 @@ these folders and only writes inside `<folder>/AgentsDotSync/`. No account or se
   `--api-key`, and account details are masked before anything reaches the browser. There is no "reveal" button.
 - **Local only.** The server listens on `127.0.0.1`, needs the key from the link printed in your terminal
   (kept in `~/.cache/agentsdotsync/key`, readable only by you), and rejects requests from other sites.
+- **No telemetry.** AgentsDotSync never contacts any server of its own: no analytics, no update checks, no crash
+  reports. Cloud sync only copies files (encrypted by default) into a cloud folder you choose.
 - **Open in** only reveals or opens paths the tool already lists, and never runs a file.
 
 Masking catches things that *look* like secrets. A password typed as plain text in a prompt is shown as typed.
@@ -181,6 +197,12 @@ architecture, its (ad-hoc) signature and its size with `scripts/pack-tray.mjs`.
 Code layout: `src/core` holds the logic (one folder per agent under `providers/`), `src/server` is a thin HTTP
 layer, `web/` is the React UI (shadcn/ui). The UI only talks to the server through `web/src/lib/api.ts`.
 
+## Contributing
+
+Bug reports, ideas and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and the
+[code of conduct](CODE_OF_CONDUCT.md). Report security problems privately as described in [SECURITY.md](SECURITY.md).
+How releases are made: [RELEASING.md](RELEASING.md). Changes per version: [CHANGELOG.md](CHANGELOG.md).
+
 ## License
 
-MIT
+[MIT](LICENSE)

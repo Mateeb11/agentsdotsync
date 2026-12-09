@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/Mateeb11/agentsdotsync/security/advisories/new
+    about: Please report security problems privately, not as an issue.
+  - name: Questions and ideas
+    url: https://github.com/Mateeb11/agentsdotsync/discussions
+    about: Ask questions and share ideas in Discussions.

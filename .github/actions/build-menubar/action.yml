@@ -1,0 +1,23 @@
+name: Build the macOS menu bar app
+description: >
+  Builds the panel, tests and builds tray/src-tauri for both Mac CPUs, and packs each binary into
+  npm/tray-darwin-<arch>/bin (right arch, ad-hoc signed, size budget). Used by CI and by the release, so both build
+  the same way. Needs Node set up first; caching is up to the caller.
+runs:
+  using: composite
+  steps:
+    # The panel (web/src/panel) is embedded in the binary: build it into tray/dist before cargo.
+    - shell: bash
+      run: npm --prefix web ci && npm --prefix web run build:panel
+    - shell: bash
+      run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+    - shell: bash
+      working-directory: tray/src-tauri
+      run: |
+        cargo test --release --locked --target aarch64-apple-darwin
+        cargo build --release --locked --target aarch64-apple-darwin
+        cargo build --release --locked --target x86_64-apple-darwin
+    - shell: bash
+      run: |
+        node scripts/pack-tray.mjs --arch arm64 --target aarch64-apple-darwin
+        node scripts/pack-tray.mjs --arch x64 --target x86_64-apple-darwin

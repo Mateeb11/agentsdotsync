@@ -1,0 +1,157 @@
+name: Release
+
+# 1. Every push to main updates the release pull request (version bump + CHANGELOG.md from pull request titles).
+# 2. Merging that pull request tags vX.Y.Z and creates the GitHub release; then the jobs below build the menu bar
+#    app, wait for approval in the "release" environment, and publish:
+#    - npm: platform packages first, then agentsdotsync, via trusted publishing (OIDC, no stored npm token) with
+#      provenance; the exact tarballs that were checksummed and attested are the ones uploaded
+#    - GitHub release: tarballs, binaries, SHA256SUMS; build attestations for all of them
+#    - Homebrew tap: the formula for the new version (skipped until the HOMEBREW_TAP_TOKEN secret exists)
+# Setup steps (once): RELEASING.md.
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      created: ${{ steps.rp.outputs.release_created }}
+      tag: ${{ steps.rp.outputs.tag_name }}
+      version: ${{ steps.rp.outputs.version }}
+    steps:
+      # v5.0.0. RELEASE_PLEASE_TOKEN (optional) lets CI run on the release pull request; GITHUB_TOKEN can't trigger it.
+      - id: rp
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7
+        with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  menubar-macos:
+    needs: release-please
+    if: ${{ needs.release-please.outputs.created == 'true' }}
+    name: menu bar app / macOS (arm64 + x64)
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-please.outputs.tag }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Same build as CI; no cache on purpose, so release binaries come from a clean tree.
+      - uses: ./.github/actions/build-menubar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: menubar-darwin
+          path: |
+            npm/tray-darwin-arm64/bin/agentsdotsync-tray
+            npm/tray-darwin-x64/bin/agentsdotsync-tray
+          if-no-files-found: error
+
+  publish:
+    needs: [release-please, menubar-macos]
+    name: publish ${{ needs.release-please.outputs.tag }}
+    runs-on: ubuntu-latest
+    # Required reviewers on this environment = nothing is published until the maintainer approves.
+    environment:
+      name: release
+      url: https://www.npmjs.com/package/agentsdotsync/v/${{ needs.release-please.outputs.version }}
+    permissions:
+      contents: write # upload to the GitHub release
+      id-token: write # npm trusted publishing + provenance, attestations
+      attestations: write
+    env:
+      TAG: ${{ needs.release-please.outputs.tag }}
+      VERSION: ${{ needs.release-please.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-please.outputs.tag }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: npm install -g npm@11.21.3
+      - run: npm ci && npm --prefix web ci
+      - run: npm run typecheck && npm test && npm run build
+      - uses: actions/download-artifact@v4
+        with:
+          name: menubar-darwin
+          path: npm
+      - run: chmod +x npm/tray-darwin-*/bin/agentsdotsync-tray
+      - run: node scripts/check-release.mjs --tag "$TAG" --binaries
+      - name: Pack
+        run: |
+          mkdir -p release
+          for d in npm/tray-darwin-*; do npm pack "./$d" --pack-destination release; done
+          npm pack --pack-destination release
+          for a in arm64 x64; do cp "npm/tray-darwin-$a/bin/agentsdotsync-tray" "release/agentsdotsync-tray-darwin-$a"; done
+          (cd release && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+      # v4.2.2
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: |
+            release/*.tgz
+            release/agentsdotsync-tray-darwin-*
+      - name: Publish to npm (platform packages first)
+        run: |
+          publish() {
+            if npm view "$1@$VERSION" version >/dev/null 2>&1; then echo "$1@$VERSION is already on npm, skipping"; return; fi
+            npm publish "$2" --access public
+          }
+          for t in release/agentsdotsync-tray-*.tgz; do
+            n=$(basename "$t" "-$VERSION.tgz")
+            publish "$n" "$t"
+          done
+          publish agentsdotsync "release/agentsdotsync-$VERSION.tgz"
+      - name: Upload to the GitHub release
+        run: gh release upload "$TAG" release/* --clobber
+
+  homebrew:
+    needs: [release-please, publish]
+    name: Homebrew tap
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.release-please.outputs.version }}
+      TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+    steps:
+      - if: ${{ env.TAP_TOKEN == '' }}
+        run: echo "::notice::HOMEBREW_TAP_TOKEN is not set; skipping the Homebrew tap update."
+      - if: ${{ env.TAP_TOKEN != '' }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-please.outputs.tag }}
+      - if: ${{ env.TAP_TOKEN != '' }}
+        name: Update the formula
+        run: |
+          # Hash the copy on npm, not release/SHA256SUMS: on a re-run that skipped an already-published version, npm's
+          # copy is the one Homebrew will download.
+          curl -sSfLo pkg.tgz "https://registry.npmjs.org/agentsdotsync/-/agentsdotsync-$VERSION.tgz"
+          sha=$(sha256sum pkg.tgz | cut -d' ' -f1)
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/Mateeb11/homebrew-tap.git" tap
+          mkdir -p tap/Formula
+          node scripts/homebrew-formula.mjs --version "$VERSION" --sha256 "$sha" > tap/Formula/agentsdotsync.rb
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/agentsdotsync.rb
+          git diff --cached --quiet && { echo "formula unchanged"; exit 0; }
+          git commit -m "agentsdotsync $VERSION"
+          git push

@@ -1,0 +1,8 @@
+# Secret scanning (CI job "secrets"). The default rules, minus the fake tokens that tests plant on purpose to check
+# that secrets are masked in the UI and never synced.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fake tokens planted in tests"
+regexes = ['''ghp_(abcdefghijklmnopqrstuvwxyz0123456789|CmdPlanted[A-Za-z0-9]+|SwarmPlanted[A-Za-z0-9]+|FAKE[A-Za-z0-9]+)''']

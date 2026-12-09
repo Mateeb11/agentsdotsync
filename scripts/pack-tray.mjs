@@ -47,9 +47,9 @@ if (!existsSync(panelIndex) || readFileSync(panelIndex, 'utf8').includes('Build 
 
 const pkgDir = path.join(ROOT, 'npm', `tray-darwin-${arch}`)
 const pkg = JSON.parse(readFileSync(path.join(pkgDir, 'package.json'), 'utf8'))
-const root = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
-if (pkg.version !== root.version) fail(`${pkg.name} is ${pkg.version} but agentsdotsync is ${root.version}; keep them equal.`)
-if (root.optionalDependencies?.[pkg.name] !== root.version) fail(`package.json optionalDependencies["${pkg.name}"] must be exactly ${root.version}.`)
+// Versions (this package, optionalDependencies, lockfile) are checked by scripts/check-release.mjs.
+const check = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'check-release.mjs')], { stdio: 'inherit' })
+if (check.status !== 0) fail('version check failed (see above).')
 
 // One architecture, the right one (a universal or wrong-arch binary would install on the wrong Macs).
 const archs = execFileSync('lipo', ['-archs', src], { encoding: 'utf8' }).trim()
