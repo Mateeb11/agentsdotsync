@@ -1,0 +1,27 @@
+# Weekly dependency updates, grouped so they arrive as a few pull requests instead of dozens.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      npm-root: { patterns: ['*'] }
+    commit-message: { prefix: 'chore(deps)' }
+  - package-ecosystem: npm
+    directory: /web
+    schedule: { interval: weekly }
+    groups:
+      npm-web: { patterns: ['*'] }
+    commit-message: { prefix: 'chore(deps)' }
+  - package-ecosystem: cargo
+    directory: /tray/src-tauri
+    schedule: { interval: weekly }
+    groups:
+      cargo: { patterns: ['*'] }
+    commit-message: { prefix: 'chore(deps)' }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      actions: { patterns: ['*'] }
+    commit-message: { prefix: 'ci' }

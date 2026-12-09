@@ -9,6 +9,27 @@ permissions:
   contents: read
 
 jobs:
+  secrets:
+    name: secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # gitleaks 8.30.1, checked against its published SHA-256. Rules and test-token allowlist: .gitleaks.toml
+      - run: |
+          curl -sSLo gitleaks.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tgz" | sha256sum -c -
+          tar xzf gitleaks.tgz gitleaks
+          ./gitleaks git --redact --no-banner --exit-code 1 .
+
+  release-config:
+    name: release config
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node scripts/check-release.mjs
+
   test:
     name: ${{ matrix.os }} / Node 22
     strategy:
@@ -43,10 +64,6 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
-      # The panel (web/src/panel) is embedded in the binary: build it into tray/dist before cargo.
-      - run: npm --prefix web ci
-      - run: npm --prefix web run build:panel
-      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: actions/cache@v4
         with:
           path: |
@@ -56,16 +73,7 @@ jobs:
             tray/src-tauri/target
           key: tray-${{ runner.os }}-${{ hashFiles('tray/src-tauri/Cargo.lock') }}
           restore-keys: tray-${{ runner.os }}-
-      - name: Test
-        working-directory: tray/src-tauri
-        run: cargo test --release --locked --target aarch64-apple-darwin
-      - name: Build
-        working-directory: tray/src-tauri
-        run: |
-          cargo build --release --locked --target aarch64-apple-darwin
-          cargo build --release --locked --target x86_64-apple-darwin
-      - run: node scripts/pack-tray.mjs --arch arm64 --target aarch64-apple-darwin
-      - run: node scripts/pack-tray.mjs --arch x64 --target x86_64-apple-darwin
+      - uses: ./.github/actions/build-menubar
       - name: Pack check (binary + package.json only)
         run: |
           for d in npm/tray-darwin-arm64 npm/tray-darwin-x64; do (cd "$d" && npm pack --dry-run); done

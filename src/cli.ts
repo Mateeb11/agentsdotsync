@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util'
 import { daemonCommand, syncCommand, trayCommand } from './commands.js'
 import { loadSettings, settingsFile } from './core/settings.js'
 import { startServer } from './server/app.js'
+import pkg from '../package.json' with { type: 'json' }
 
 // `adsync run <profile> [claude args…]` passes everything after the profile to claude, so it's routed before parseArgs.
 if (process.argv[2] === 'run') {
@@ -29,8 +30,14 @@ const { values, positionals } = parseArgs({
     terminal: { type: 'string' },
     foreground: { type: 'boolean', default: false },
     help: { type: 'boolean', short: 'h', default: false },
+    version: { type: 'boolean', short: 'v', default: false },
   },
 })
+
+if (values.version) {
+  console.log(pkg.version)
+  process.exit(0)
+}
 
 const [command, sub] = positionals
 
@@ -66,6 +73,7 @@ Options:
   --port <n>        Port on 127.0.0.1 (default from settings, else 4417)
   --profile <dir>   Use this folder instead of detected profiles (repeatable)
   --no-open         Don't open the browser
+  -v, --version     Print the version
   -h, --help        Show this help`)
   process.exit(0)
 }

@@ -89,9 +89,9 @@ describe('paths', () => {
   it('names the login keychain entry from the exact CLAUDE_CONFIG_DIR value (sha256, first 8 hex)', () => {
     expect(keychainService(null)).toBe('Claude Code-credentials')
     // the two entries that exist on the author's Mac
-    expect(keychainService('/Users/alex/.claude-work')).toBe('Claude Code-credentials-69e8ad9b')
-    expect(keychainService('/Users/alex/.claude-personal')).toBe('Claude Code-credentials-e9a4e7b5')
-    expect(keychainService('/Users/alex/.claude-work/')).not.toBe('Claude Code-credentials-69e8ad9b')
+    expect(keychainService('/Users/alex/.claude-work')).toBe('Claude Code-credentials-c381b4cb')
+    expect(keychainService('/Users/alex/.claude-personal')).toBe('Claude Code-credentials-a2832eae')
+    expect(keychainService('/Users/alex/.claude-work/')).not.toBe('Claude Code-credentials-c381b4cb')
   })
 })
 

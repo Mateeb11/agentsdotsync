@@ -1,0 +1,34 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "node",
+  "bootstrap-sha": "69e7d4983bfde639e158d3e1e7c72a2c917f0f1b",
+  "bump-minor-pre-major": true,
+  "include-component-in-tag": false,
+  "pull-request-title-pattern": "chore: release ${version}",
+  "changelog-sections": [
+    { "type": "feat", "section": "Features" },
+    { "type": "fix", "section": "Bug fixes" },
+    { "type": "perf", "section": "Performance" },
+    { "type": "revert", "section": "Reverts" },
+    { "type": "docs", "section": "Documentation", "hidden": true },
+    { "type": "refactor", "section": "Refactoring", "hidden": true },
+    { "type": "test", "section": "Tests", "hidden": true },
+    { "type": "ci", "section": "CI", "hidden": true },
+    { "type": "build", "section": "Build", "hidden": true },
+    { "type": "chore", "section": "Chores", "hidden": true }
+  ],
+  "packages": {
+    ".": {
+      "package-name": "agentsdotsync",
+      "changelog-path": "CHANGELOG.md",
+      "extra-files": [
+        { "type": "json", "path": "npm/tray-darwin-arm64/package.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "npm/tray-darwin-x64/package.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "package.json", "jsonpath": "$.optionalDependencies['agentsdotsync-tray-darwin-arm64']" },
+        { "type": "json", "path": "package.json", "jsonpath": "$.optionalDependencies['agentsdotsync-tray-darwin-x64']" },
+        { "type": "json", "path": "package-lock.json", "jsonpath": "$.packages[''].optionalDependencies['agentsdotsync-tray-darwin-arm64']" },
+        { "type": "json", "path": "package-lock.json", "jsonpath": "$.packages[''].optionalDependencies['agentsdotsync-tray-darwin-x64']" }
+      ]
+    }
+  }
+}
