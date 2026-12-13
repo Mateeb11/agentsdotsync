@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from 
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { FolderStorage, ROOT_NAME } from '../src/core/sync/folder-storage.js'
+import { FolderStorage, isTransientReadError, ROOT_NAME } from '../src/core/sync/folder-storage.js'
 import { MemoryStorage } from '../src/core/sync/memory.js'
 import { isConflictedCopy, StorageError, WriteOnceError, type StorageAdapter } from '../src/core/sync/storage.js'
 
@@ -111,6 +111,29 @@ describe.each(adapters)('StorageAdapter contract: %s', (_kind, make) => {
     await new Promise((r) => setTimeout(r, 100))
     await s.put('claude/a/blobs/w1', bytes('w'))
     expect(await until(() => calls > 0, 2000)).toBe(true)
+  })
+})
+
+describe('isTransientReadError', () => {
+  // What Node throws when read() fails with an errno libuv has no name for (EDEADLK: an online-only file that the
+  // cloud app couldn't download yet): the code is the "unknown" text, only errno says what it is.
+  const unnamed = (errno: number) =>
+    Object.assign(new Error(`Unknown system error ${errno}: Unknown system error ${errno}, read`), {
+      code: `Unknown system error ${errno}`,
+      errno,
+      syscall: 'read',
+    })
+
+  it('retries EDEADLK even when Node has no name for it', () => {
+    expect(isTransientReadError(unnamed(-os.constants.errno.EDEADLK))).toBe(true)
+  })
+  it('retries named transient errors and timeouts', () => {
+    expect(isTransientReadError(Object.assign(new Error('busy'), { code: 'EBUSY' }))).toBe(true)
+    expect(isTransientReadError(new DOMException('timed out', 'TimeoutError'))).toBe(true)
+  })
+  it('does not retry permanent errors', () => {
+    expect(isTransientReadError(Object.assign(new Error('denied'), { code: 'EACCES', errno: -os.constants.errno.EACCES }))).toBe(false)
+    expect(isTransientReadError(unnamed(-99999))).toBe(false)
   })
 })
 

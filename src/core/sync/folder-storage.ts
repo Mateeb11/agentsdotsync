@@ -8,6 +8,7 @@
 // - Copies the sync app makes when versions collide ("name (1).json") are reported, never read as real files.
 
 import { randomBytes } from 'node:crypto'
+import { constants as osConstants } from 'node:os'
 import { watch as fsWatch, type FSWatcher } from 'node:fs'
 import { link, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -37,9 +38,23 @@ export interface FolderStorageOptions {
 
 // Files sync apps and operating systems drop into folders; never ours.
 const SYSTEM_FILES = new Set(['.DS_Store', 'desktop.ini', 'Thumbs.db', 'Icon\r', '.dropbox', '.dropbox.attr'])
-const TRANSIENT = new Set(['EAGAIN', 'EBUSY', 'EIO', 'ETIMEDOUT', 'EDEADLK', 'ECANCELED', 'ABORT_ERR', 'EINTR'])
+const TRANSIENT = ['EAGAIN', 'EBUSY', 'EIO', 'ETIMEDOUT', 'EDEADLK', 'ECANCELED', 'EINTR'] as const
+// Matched by number too: libuv has no name for some of these (EDEADLK, which macOS returns when an online-only
+// file can't be downloaded yet), so Node reports them as code "Unknown system error -11".
+const TRANSIENT_ERRNOS = new Set<number>(TRANSIENT.map((n) => osConstants.errno[n]).filter((n) => n !== undefined))
+const TRANSIENT_CODES = new Set<string>([...TRANSIENT, 'ABORT_ERR', 'AbortError', 'TimeoutError'])
 
-const code = (e: unknown) => (e as NodeJS.ErrnoException)?.code ?? (e as Error)?.name
+// A DOMException (AbortSignal.timeout) has a numeric legacy `code`; its name ("TimeoutError") is what matters.
+const code = (e: unknown) => {
+  const c = (e as NodeJS.ErrnoException)?.code
+  return typeof c === 'string' ? c : (e as Error)?.name
+}
+
+/** A read error worth retrying: a timeout, or a busy/not-yet-downloaded file. */
+export const isTransientReadError = (e: unknown) => {
+  const errno = (e as NodeJS.ErrnoException)?.errno
+  return TRANSIENT_CODES.has(code(e) ?? '') || (typeof errno === 'number' && TRANSIENT_ERRNOS.has(Math.abs(errno)))
+}
 
 export class FolderStorage implements StorageAdapter {
   /** <cloud folder>/AgentsDotSync */
@@ -142,9 +157,9 @@ export class FolderStorage implements StorageAdapter {
         return new Uint8Array(await readFile(file, { signal: AbortSignal.timeout(this.opts.readTimeoutMs) }))
       } catch (e) {
         if (code(e) === 'ENOENT') return null
-        if (!TRANSIENT.has(code(e) ?? '') && code(e) !== 'TimeoutError' && code(e) !== 'AbortError') throw e
+        if (!isTransientReadError(e)) throw e
         lastError = e
-        await sleep(Math.min(200 * 2 ** attempt, 2000))
+        if (attempt < this.opts.readRetries) await sleep(Math.min(1000 * 2 ** attempt, 5000))
       }
     }
     throw new StorageError(`Couldn't read ${name} from the cloud folder (is it still downloading?): ${(lastError as Error)?.message}`)
