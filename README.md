@@ -12,7 +12,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-7c3aed)](LICENSE)
 [![Node](https://img.shields.io/node/v/agentsdotsync?color=7c3aed)](https://nodejs.org)
 
-[Quick start](#quick-start) · [Features](#features) · [Cloud sync](#cloud-sync) · [Privacy](#privacy-and-safety) · [Contributing](#contributing)
+**[Website](https://agentsdotsync.com)** · [Quick start](#quick-start) · [Features](#features) · [Cloud sync](#cloud-sync) · [Privacy](#privacy-and-safety) · [Contributing](#contributing)
 
 </div>
 
