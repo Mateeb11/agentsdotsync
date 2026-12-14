@@ -4,6 +4,18 @@ All notable changes are listed here. From 0.2.0 on, this file is written by
 [release-please](https://github.com/googleapis/release-please) from pull request titles
 (see [CONTRIBUTING.md](CONTRIBUTING.md#pull-request-titles-this-drives-releases)).
 
+## [0.2.0](https://github.com/Mateeb11/agentsdotsync/compare/v0.1.0...v0.2.0) (2026-12-14)
+
+
+### Features
+
+* **menubar:** native macOS look for the panel, no adopt suggestion ([#1](https://github.com/Mateeb11/agentsdotsync/issues/1)) ([78c0b77](https://github.com/Mateeb11/agentsdotsync/commit/78c0b77c6130169ef30ca82c2bc25a423390ab1e))
+
+
+### Bug fixes
+
+* **sync:** retry reads that fail with "Unknown system error -11" ([#8](https://github.com/Mateeb11/agentsdotsync/issues/8)) ([0c1efa1](https://github.com/Mateeb11/agentsdotsync/commit/0c1efa1e46e4d80f0de5ed577a7e48ee54c68bd9))
+
 ## 0.1.0 (not published)
 
 First internal version:

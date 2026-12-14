@@ -1,6 +1,6 @@
 {
   "name": "agentsdotsync",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "See and manage your AI coding agents' setup: sessions, skills, plans, settings and memory. Claude Code first; cloud sync coming.",
   "keywords": [
     "claude",
@@ -55,8 +55,8 @@
     "hono": "^4.13.23"
   },
   "optionalDependencies": {
-    "agentsdotsync-tray-darwin-arm64": "0.1.0",
-    "agentsdotsync-tray-darwin-x64": "0.1.0"
+    "agentsdotsync-tray-darwin-arm64": "0.2.0",
+    "agentsdotsync-tray-darwin-x64": "0.2.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
