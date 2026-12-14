@@ -1,5 +1,6 @@
 //! The menu bar panel (tray/BRIDGE.md): a borderless, transparent webview window shown under the tray icon on left
-//! click and hidden when it loses focus. Created on first show; afterwards kept hidden, never destroyed (a hidden
+//! click and hidden when it loses focus. On macOS the window carries the native menu material (the same blur as the
+//! right-click menu) behind the see-through web card. Created on first show; afterwards kept hidden, never destroyed (a hidden
 //! window costs about nothing extra, measured; keeping it makes re-opening instant and keeps the panel's state).
 
 use crate::placement::{self, Edge, Rect as R};
@@ -12,12 +13,17 @@ pub const LABEL: &str = "panel";
 pub const SNAPSHOT_EVENT: &str = "glance://snapshot";
 pub const SHOWN_EVENT: &str = "panel://shown";
 pub const HIDDEN_EVENT: &str = "panel://hidden";
-const WIDTH: f64 = 360.0;
+const WIDTH: f64 = 320.0;
 /// Height until the panel reports its content height (panel_resize).
 const INITIAL_HEIGHT: f64 = 560.0;
 /// A focus loss this soon after showing is the show itself settling, not the user clicking away; a click on the
 /// icon this soon after a blur-hide is the click that caused that blur (so it closes, not re-opens).
 const DEBOUNCE: Duration = Duration::from_millis(200);
+/// Support/testing aid: set to 1 to show the panel once at startup (top right of the main screen), without a click.
+pub const OPEN_AT_START_ENV: &str = "ADS_PANEL_OPEN_AT_START";
+/// The card's corner radius (--r-panel in web/src/panel/panel.css), for the native material's rounded corners.
+#[cfg(target_os = "macos")]
+const RADIUS: f64 = 12.0;
 
 #[derive(Default)]
 pub struct Panel(Mutex<PanelState>);
@@ -80,6 +86,28 @@ pub fn on_tray_event(app: &AppHandle, event: TrayIconEvent) {
 }
 
 fn show(app: &AppHandle, icon: Rect, cursor: PhysicalPosition<f64>) {
+    let pos = position(app, icon, cursor);
+    show_at(app, pos);
+}
+
+/// `ADS_PANEL_OPEN_AT_START=1`: shows the panel once, at the top right of the main screen's work area.
+pub fn open_at_start(app: &AppHandle) {
+    if std::env::var(OPEN_AT_START_ENV).as_deref() != Ok("1") {
+        return;
+    }
+    let Some(m) = app.primary_monitor().ok().flatten().or_else(|| app.available_monitors().ok()?.into_iter().next()) else { return };
+    let s = m.scale_factor();
+    let wa = m.work_area();
+    let (x, y) = ((wa.position.x as f64 + wa.size.width as f64) / s - WIDTH - 8.0, wa.position.y as f64 / s + 6.0);
+    let pos: tauri::Position = if cfg!(target_os = "macos") {
+        tauri::LogicalPosition::new(x, y).into()
+    } else {
+        tauri::PhysicalPosition::new((x * s).round() as i32, (y * s).round() as i32).into()
+    };
+    show_at(app, Some(pos));
+}
+
+fn show_at(app: &AppHandle, pos: Option<tauri::Position>) {
     let win = match app.get_webview_window(LABEL) {
         Some(w) => w,
         None => match create(app) {
@@ -90,7 +118,7 @@ fn show(app: &AppHandle, icon: Rect, cursor: PhysicalPosition<f64>) {
             }
         },
     };
-    if let Some(pos) = position(app, icon, cursor) {
+    if let Some(pos) = pos {
         let _ = win.set_position(pos);
     }
     with(app, |st| {
@@ -148,6 +176,14 @@ fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .accept_first_mouse(true)
         .visible(false)
         .focused(true);
+    // The native menu material behind the web card (which is see-through in the app on macOS: panel.css .vibrancy),
+    // always drawn active (not dimmed when another window has focus) and rounded like the card. Windows keeps the CSS
+    // background.
+    #[cfg(target_os = "macos")]
+    let builder = {
+        use tauri::window::{Effect, EffectState, EffectsBuilder};
+        builder.effects(EffectsBuilder::new().effect(Effect::Menu).state(EffectState::Active).radius(RADIUS).build())
+    };
     let win = builder.build()?;
     let handle = app.clone();
     win.on_window_event(move |event| match event {
