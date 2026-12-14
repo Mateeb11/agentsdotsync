@@ -1,8 +1,9 @@
 <div align="center">
 
-<img src=".github/assets/logo.svg" width="80" height="80" alt="">
-
-# AgentsDotSync
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/wordmark-dark.svg">
+  <img src=".github/assets/wordmark-light.svg" alt="AgentsDotSync" width="380">
+</picture>
 
 **See your agent sessions, usage, skills, plans, settings and memory, and sync them between your computers.**
 
