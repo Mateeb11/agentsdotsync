@@ -1,32 +1,55 @@
+<div align="center">
+
+<img src=".github/assets/logo.svg" width="80" height="80" alt="">
+
 # AgentsDotSync
 
-See and sync everything your AI coding agents keep in their dot-folders: sessions, skills, plans,
-settings, MCP servers and memory. **Claude Code** is supported today (`~/.claude` and `~/.claude.json`);
-Codex and Gemini CLI are planned.
+**See your agent sessions, usage, skills, plans, settings and memory, and sync them between your computers.**
+
+[![npm](https://img.shields.io/npm/v/agentsdotsync?color=7c3aed&label=npm)](https://www.npmjs.com/package/agentsdotsync)
+[![CI](https://github.com/Mateeb11/agentsdotsync/actions/workflows/ci.yml/badge.svg)](https://github.com/Mateeb11/agentsdotsync/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-7c3aed)](LICENSE)
+[![Node](https://img.shields.io/node/v/agentsdotsync?color=7c3aed)](https://nodejs.org)
+
+[Quick start](#quick-start) · [Features](#features) · [Cloud sync](#cloud-sync) · [Privacy](#privacy-and-safety) · [Contributing](#contributing)
+
+</div>
+
+---
+
+AgentsDotSync is a local app for everything your AI coding agents keep in their dot-folders: sessions, skills, plans,
+settings, MCP servers and memory. It runs on your computer, opens in your browser, and changes nothing until you sync.
+
+## Quick start
 
 ```bash
-npx agentsdotsync        # or, once installed: adsync
+npx agentsdotsync
 ```
 
-It starts a small server on `127.0.0.1` and opens the UI in your browser. Viewing changes nothing. Cloud sync is
-off until you set it up, and it only writes into your agent folders when you sync, with a backup of every file it
-changes.
+That starts a small server on `127.0.0.1` and opens the UI in your browser. Needs [Node.js](https://nodejs.org) 20 or
+later, on macOS, Linux or Windows.
 
-## Install
-
-Needs [Node.js](https://nodejs.org) 20 or later, on macOS, Linux or Windows.
+To keep it installed:
 
 ```bash
 npm install -g agentsdotsync                 # adds the adsync and ads commands
 brew install mateeb11/tap/agentsdotsync      # or with Homebrew (macOS, Linux)
 ```
 
-On macOS the menu bar app comes with it (`adsync tray install` shows it at login). Every release is built and
-published by GitHub Actions from this repository, with npm provenance and build attestations; binaries and checksums
-are on the [releases page](https://github.com/Mateeb11/agentsdotsync/releases). Check an installed copy with
-`npm audit signatures`.
+Desktop downloads for macOS and Windows are coming soon.
 
-## What you can see
+## Supported agents
+
+| Agent | Reads | Status |
+|---|---|---|
+| **Claude Code** | `~/.claude`, `~/.claude.json` | ✅ Supported (tested with 2.0 and 2.1) |
+| Codex | `~/.codex` | Planned |
+| Antigravity | `~/.gemini` | Planned |
+
+Each agent is one entry: its terminal, editor and desktop apps keep their data in the same folder, so they are covered
+together.
+
+## Features
 
 | Page | What it shows |
 |---|---|
@@ -81,23 +104,6 @@ these folders and only writes inside `<folder>/AgentsDotSync/`. No account or se
 - **Start over** clears the `AgentsDotSync` folder (type `START OVER`) and uploads again from your local files.
   **Clean up old versions** removes contents no device uses any more. Deleted files go to your cloud app's trash.
 
-## Privacy and safety
-
-- **Read-only for your agent folders, except when you sync.** Viewing never changes them. Sync writes into them only
-  when you sync (or the background sync you installed does), always with a backup first, and never deletes. Besides
-  that, AgentsDotSync writes its own settings file (`~/.config/agentsdotsync/settings.json`, readable only by you),
-  its cache in `~/.cache/agentsdotsync`, and, once set up, the `AgentsDotSync` folder in your cloud folder.
-- **Secrets stay hidden.** Login files (`.credentials.json`, `*.key`, `.env`, …) are never opened. Values that
-  look like keys or tokens, environment variables, MCP server env and headers, values after flags like
-  `--api-key`, and account details are masked before anything reaches the browser. There is no "reveal" button.
-- **Local only.** The server listens on `127.0.0.1`, needs the key from the link printed in your terminal
-  (kept in `~/.cache/agentsdotsync/key`, readable only by you), and rejects requests from other sites.
-- **No telemetry.** AgentsDotSync never contacts any server of its own: no analytics, no update checks, no crash
-  reports. Cloud sync only copies files (encrypted by default) into a cloud folder you choose.
-- **Open in** only reveals or opens paths the tool already lists, and never runs a file.
-
-Masking catches things that *look* like secrets. A password typed as plain text in a prompt is shown as typed.
-
 ## Menu bar (macOS)
 
 A small menu in the macOS menu bar for a quick look without opening the full UI. The app comes with the npm package
@@ -122,6 +128,9 @@ The menu shows:
 - **Needs attention:** sync conflicts and errors, profiles without a login, and similar items.
 - **Open AgentsDotSync** opens the full UI (starting it if needed).
 
+<details>
+<summary>Terminals and permissions</summary>
+
 Terminals found: **cmux** (the default when installed), **Ghostty**, **iTerm2** and **Terminal**. cmux only accepts
 commands from programs started inside cmux by default, so for cmux the menu bar app falls back to cmux's AppleScript
 support to open a new tab and type the command. The first time you start a session in cmux, Ghostty, iTerm2 or
@@ -131,6 +140,29 @@ Automation**, where it may be listed under `node`, which runs AgentsDotSync); al
 The app is not notarized: it is installed by npm, which marks nothing as downloaded, so macOS opens it without a
 warning. It only reads a small status file and talks to AgentsDotSync over a socket that only your user can open; no
 network port is added.
+
+</details>
+
+## Privacy and safety
+
+- **Read-only for your agent folders, except when you sync.** Viewing never changes them. Sync writes into them only
+  when you sync (or the background sync you installed does), always with a backup first, and never deletes. Besides
+  that, AgentsDotSync writes its own settings file (`~/.config/agentsdotsync/settings.json`, readable only by you),
+  its cache in `~/.cache/agentsdotsync`, and, once set up, the `AgentsDotSync` folder in your cloud folder.
+- **Secrets stay hidden.** Login files (`.credentials.json`, `*.key`, `.env`, …) are never opened. Values that
+  look like keys or tokens, environment variables, MCP server env and headers, values after flags like
+  `--api-key`, and account details are masked before anything reaches the browser. There is no "reveal" button.
+- **Local only.** The server listens on `127.0.0.1`, needs the key from the link printed in your terminal
+  (kept in `~/.cache/agentsdotsync/key`, readable only by you), and rejects requests from other sites.
+- **No telemetry.** AgentsDotSync never contacts any server of its own: no analytics, no update checks, no crash
+  reports. Cloud sync only copies files (encrypted by default) into a cloud folder you choose.
+- **Open in** only reveals or opens paths the tool already lists, and never runs a file.
+
+Masking catches things that *look* like secrets. A password typed as plain text in a prompt is shown as typed.
+
+Every release is built and published by GitHub Actions from this repository, with npm provenance and build
+attestations; binaries and checksums are on the [releases page](https://github.com/Mateeb11/agentsdotsync/releases).
+Check an installed copy with `npm audit signatures`.
 
 ## Settings
 
@@ -142,7 +174,7 @@ remembered there too, so they survive other browsers.
 A few settings widen what the tool can do and can only be changed by editing the file: custom Open in commands, extra
 profile folders, and env names whose values may be shown. Press **Reload from file** on the Settings page after editing.
 
-## Options
+## Command line
 
 ```
 agentsdotsync [--port 4417] [--profile <dir>] [--no-open]
@@ -161,12 +193,14 @@ adsync daemon install [--dry-run] | uninstall | status [--json]
 
 ## Roadmap
 
-1. **Viewer** ✓ read-only UI for Claude Code.
-2. **Cloud sync** ✓ setup and sessions synced through a cloud folder, encrypted, with merging and backups.
-3. **Profiles** (next): create and manage Claude Code profiles (work, personal…) from the UI.
-4. **More agents**: Codex (`~/.codex`) and Gemini CLI (`~/.gemini`).
+- [x] **Viewer:** read-only UI for Claude Code.
+- [x] **Cloud sync:** setup and sessions synced through a cloud folder, encrypted, with merging and backups.
+- [ ] **Profiles** (next): create and manage Claude Code profiles (work, personal…) from the UI.
+- [ ] **More agents:** Codex and Antigravity.
+- [ ] **Desktop downloads** for macOS and Windows.
 
-### Insights backlog
+<details>
+<summary>Insights backlog</summary>
 
 More that the local files already record, planned for later:
 
@@ -178,6 +212,8 @@ More that the local files already record, planned for later:
 - **History:** settings changes over time (from the `settings.json.bak-*` backups).
 - **Health checks:** hook and status line scripts that don't exist, very broad permission rules, unused plugins,
   differences between profiles, very large session files, and things that could be cleaned up (listed only).
+
+</details>
 
 ## Development
 
