@@ -50,19 +50,19 @@
     "build:tray": "npm --prefix web run build:panel && cargo build --release --manifest-path tray/src-tauri/Cargo.toml && node scripts/pack-tray.mjs"
   },
   "dependencies": {
-    "@hono/node-server": "^2.1.6",
+    "@hono/node-server": "^2.1.11",
     "@napi-rs/keyring": "^2.1.2",
-    "hono": "^4.13.16"
+    "hono": "^4.13.23"
   },
   "optionalDependencies": {
     "agentsdotsync-tray-darwin-arm64": "0.1.0",
     "agentsdotsync-tray-darwin-x64": "0.1.0"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "tsup": "^9.0.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.2"
   }
 }
